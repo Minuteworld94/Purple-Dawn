@@ -40,6 +40,7 @@
 //   [x] 0xa5160  CameraContext_RefreshFrameBuffersIfResized_maybe  [dead: no pointer to its descriptor; its only call is from the dead 0x59f08 CKGraphic_RefreshFrameBuffersIfResized_maybe]  (CameraContext::RefreshFrameBuffersIfResized)
 //   [~] 0xa5270  CameraContext_Init_maybe (the UI camera, rasters and aspects; the 3D cameras' setup STUB)
 #include "k2000/cameras/CameraContext.h"
+#include "spyro_port/drawdist.h"  // [spyro port] Draw distance
 
 #include <cmath>
 #include <cstring>
@@ -450,8 +451,10 @@ void CameraContext::SetFieldOfView(float fov, int32_t index, int32_t force, int3
 // 0x000a2fa8 CameraContext_SetClipPlanes_maybe. TOC: 1.0, 0.001 (0x3a83126f) and 0.99 (0x3f7d70a4).
 void CameraContext::SetClipPlanes(float farPlane, float nearPlane, int32_t autoNear, int32_t index) {
     if (!(farPlane > 1.0f)) farPlane = 1.0f;
-    if (m_pMainCamera->farPlane == farPlane) return;
-    RwCameraSetFarClipPlane(m_pMainCamera, farPlane);
+    // [spyro port] Draw distance Max: the camera's far plane further out; the near plane still from the game's.
+    const float cameraFar = spyro_port::drawdist::MainFarPlane(farPlane);
+    if (m_pMainCamera->farPlane == cameraFar) return;
+    RwCameraSetFarClipPlane(m_pMainCamera, cameraFar);
     if (autoNear != 0) nearPlane = farPlane * 0x1.0624dep-10f;
     if (nearPlane > 0x1.fae148p-1f) nearPlane = 0x1.fae148p-1f;
     if (m_pMainCamera->nearPlane != nearPlane) RwCameraSetNearClipPlane(m_pMainCamera, nearPlane);

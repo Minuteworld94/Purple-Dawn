@@ -44,6 +44,7 @@
 //   [x] 0x990d90  CGeometry_DeletingDestructor  [inline]
 //   [x] 0x990df8  CGeometry_Destructor  [inline]
 #include "k2000/geometry/CGeometry.h"
+#include "spyro_port/drawdist.h"  // [spyro port] Draw distance
 #include "k2000/services/CKSrvShadow.h"
 
 #include <mutex>
@@ -329,7 +330,7 @@ void CGeometry::EnqueueVisible(float maxDistanceSquared, RenderQueue** stages, I
         const float dy = pose->pos.y - m_pRpAtomic->worldSphere[1];
         const float dx = pose->pos.x - m_pRpAtomic->worldSphere[0];
         const float dz = pose->pos.z - m_pRpAtomic->worldSphere[2];
-        if (maxDistanceSquared < dz * dz + dx * dx + dy * dy) return;
+        if (spyro_port::drawdist::ObjectLimitSquared(maxDistanceSquared) < dz * dz + dx * dx + dy * dy) return;  // [spyro port]
     }
     if (HasParticlesToDraw() == 0) return;
     if (m_unk2c != nullptr) {

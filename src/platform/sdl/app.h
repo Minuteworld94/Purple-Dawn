@@ -27,6 +27,9 @@ void LogFrameStats();
 // The frame rate while the game runs (platform SetFps): the pacing is chosen again.
 void SetFrameRate(int frameRate);
 void SetVsync(bool vsync);
+// [spyro port] Full screen on / off while the game runs, as F11 does (main thread; the kind is the configured one).
+bool IsFullscreenWindow();
+void SetFullscreenWindow(bool on);
 // Microseconds spent sleeping inside WaitForSlot() on the most recent SwapWindow() call.
 uint64_t LastPaceWaitUs();
 void GetDrawableSize(int* width, int* height);

@@ -50,6 +50,7 @@
 #include "k2000/render/CShaderManagerPSGL.h"
 #include "k2000/render/MeshShaderPassState.h"
 #include "k2000/system/IKTime.h"
+#include "platform/config.h"  // [spyro port] PC Settings (bloom, motion blur)
 #include "platform/gfx/mesh.h"
 
 namespace {
@@ -112,6 +113,14 @@ void CPostRenderingFx::UpdateAndExtract(float, RenderQueue** stages, IKTime* fra
 // while a distortion node runs; the depth of field (0x400) draws the alternative scene raster.
 void CPostRenderingFx::Render(IKTime* frameClock) {
     if ((g_pEngine->m_graphic->m_baHardwareCaps & 0x400) == 0) return;
+    // [spyro port] PC Settings "Bloom: Off" / "Motion blur: Off" (platform/config.h): the HDR bit (0x200, the bloom
+    // added over the frame) / the blur bit (0x100) hidden for this draw only, put back at its end - the nodes that set
+    // them keep running, so switching the setting back on brings the effect back at once. Both on: the original.
+    const uint32_t spyroSavedBits = m_BitProperties;
+    {
+        const dotd::platform::Config& pc = dotd::platform::GetConfig();
+        m_BitProperties &= ~((pc.bloom ? 0u : 0x200u) | (pc.motionBlur ? 0u : 0x100u));
+    }
     const CHDRData* hdr = static_cast<const CHDRData*>(m_pHDRData);
     PushRenderStates(g_pRenderStateRenderer);
     RwCamera* camera = RwDevice_GetCurrentCamera();
@@ -283,6 +292,7 @@ void CPostRenderingFx::Render(IKTime* frameClock) {
     }
     CKPBuffer::m_sui16FrameRequests = static_cast<uint16_t>(CKPBuffer::m_sui16FrameRequests - 1);
     PopRenderStates(g_pRenderStateRenderer);
+    m_BitProperties = spyroSavedBits;  // [spyro port] (above)
 }
 
 // 0x000b4a78 CPostRenderingFx_Create: the inlined IRendableObject part, in the original's store order.

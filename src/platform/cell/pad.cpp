@@ -15,6 +15,7 @@ uint32_t g_setting[CELL_PAD_MAX_PORT_NUM] = {};
 uint16_t g_lastReported[CELL_PAD_MAX_PORT_NUM][24] = {};
 bool g_reportedOnce[CELL_PAD_MAX_PORT_NUM] = {};
 dotd::platform::PadSource g_source = nullptr;
+dotd::platform::PadFilter g_filter = nullptr;  // [spyro port]
 
 bool ReadSource(int port, uint16_t words[24]) {
     return g_source ? g_source(port, words) : dotd::platform::sdl::ReadPad(port, words);
@@ -25,6 +26,11 @@ namespace dotd::platform {
 void SetPadSource(PadSource source) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_source = source;
+}
+
+void SetPadFilter(PadFilter filter) {  // [spyro port]
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_filter = filter;
 }
 
 bool ReadPadWords(int port, uint16_t words[24]) {
@@ -77,6 +83,7 @@ int32_t cellPadGetData(uint32_t port_no, CellPadData* data) {
     if (!data || port_no >= g_maxConnect) return CellError(CELL_PAD_ERROR_INVALID_PARAMETER);
     uint16_t words[24];
     if (!ReadSource(static_cast<int>(port_no), words)) return CellError(CELL_PAD_ERROR_NO_DEVICE);
+    if (g_filter != nullptr) g_filter(static_cast<int>(port_no), words);  // [spyro port] (pad.h)
 
     const uint32_t setting = g_setting[port_no];
     const bool press = (setting & CELL_PAD_SETTING_PRESS_ON) != 0;

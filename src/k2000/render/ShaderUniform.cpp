@@ -65,6 +65,7 @@
 //   [ ] 0x9a5ac0  ShaderPassStateBase_maybe_vf88  [inline]
 //   [ ] 0x9a5ac8  ShaderPassStateBase_maybe_vf8C  [inline]
 #include "k2000/render/MeshShaderPassState.h"
+#include "spyro_port/drawdist.h"  // [spyro port] Draw distance
 
 #include <cmath>
 #include <cstring>
@@ -149,7 +150,7 @@ void FillFogParams(ShaderPassState* pass, float* dst) {
     if ((pass->IsFogEnabled() & 0xff) == 0) return;
     const CKSrvCamera* camera = static_cast<const CKSrvCamera*>(g_pEngine->m_srvCamera);
     dst[0] = camera->GetFogStart();
-    dst[1] = camera->GetFogEnd();
+    dst[1] = spyro_port::drawdist::FogEnd(dst[0], camera->GetFogEnd());  // [spyro port] Draw distance Max
     dst[3] = 0.0f;
     dst[2] = static_cast<float>(pass->FogFlag() & 0xff);
 }

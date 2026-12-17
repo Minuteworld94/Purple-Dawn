@@ -231,7 +231,8 @@ endif()
 
 # Game and engine sources (one .cpp per reconstructed original translation unit)
 file(GLOB_RECURSE DOTD_GAME_SOURCES CONFIGURE_DEPENDS src/crt/*.cpp src/k2000/*.cpp src/Spyro2008/*.cpp
-     src/Renderware/*.cpp)
+     src/Renderware/*.cpp
+     src/spyro_port/*.cpp)  # [spyro port] the PC port's features (lock-on, button prompts, PC Settings)
 add_library(dotd_game STATIC ${DOTD_GAME_SOURCES})
 dotd_target_setup(dotd_game)
 target_link_libraries(dotd_game PUBLIC dotd_platform)
@@ -361,6 +362,12 @@ foreach(test_source ${DOTD_C15_TESTS})
   endif()
   set_tests_properties(${test_name} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
+
+# [spyro port] spyro_port_test (not a ctest: it needs the game and writes screenshots): boots, starts a new game and
+# shows each PC port feature, with pictures into DOTD_SPYRO_SHOTS (tests/spyro_port/spyro_port_test.cpp).
+add_executable(spyro_port_test tests/spyro_port/spyro_port_test.cpp tests/c15/boot_helper.cpp)
+dotd_test_setup(spyro_port_test)
+target_link_libraries(spyro_port_test PRIVATE dotd_game)
 
 # fps_timing (not a ctest): the --fps N timing measurements, run by hand with DOTD_TEST_FPS (tests/c15/fps_timing.cpp).
 add_executable(fps_timing tests/c15/fps_timing.cpp tests/c15/boot_helper.cpp)

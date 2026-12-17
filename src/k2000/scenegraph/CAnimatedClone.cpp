@@ -31,6 +31,7 @@
 //   [ ] 0x9a2450  KStub_Nop_9a2450  [inline]
 //   [ ] 0x9a2458  KStub_Return0_9a2458  [inline]
 #include "k2000/scenegraph/CAnimatedClone.h"
+#include "spyro_port/drawdist.h"  // [spyro port] Draw distance
 
 #include "Renderware/rpteam/RpTeam.h"
 #include "Renderware/rphanim/RpHAnim.h"
@@ -94,7 +95,7 @@ void CAnimatedClone::UpdateAndExtract(float /*maxDistanceSquared*/, RenderQueue*
         const float dx = position.x - world[0];
         const float dz = position.z - world[2];
         const float distance = ppc::fmadds(dz, dz, ppc::fmadds(dx, dx, dy * dy));
-        if (!(distance > m_fDistanceLimitSquared)) tooFar = 0;
+        if (!(distance > spyro_port::drawdist::ObjectLimitSquared(m_fDistanceLimitSquared))) tooFar = 0;  // [spyro port]
     }
     if (visible != 0 && tooFar == 0) {
         m_ui16LastRenderedFrame = g_ui16RenderFrameCounter;

@@ -28,6 +28,7 @@
 //   [ ] 0x9a2538  CClone_vf7C  [inline]
 //   [ ] 0x9a2540  CClone_vf80  [inline]
 #include "k2000/scenegraph/CClone.h"
+#include "spyro_port/drawdist.h"  // [spyro port] Draw distance
 
 #include "Renderware/rpteam/RpTeam.h"
 #include "Renderware/rwcore/RwCamera.h"
@@ -79,7 +80,7 @@ void CClone::UpdateAndExtract(float /*maxDistanceSquared*/, RenderQueue** stages
         const float dy = pose->pos.y - world[1];
         const float dx = pose->pos.x - world[0];
         const float dz = pose->pos.z - world[2];
-        if (dz * dz + dx * dx + dy * dy <= m_fDistanceLimitSquared) tooFar = false;
+        if (dz * dz + dx * dx + dy * dy <= spyro_port::drawdist::ObjectLimitSquared(m_fDistanceLimitSquared)) tooFar = false;  // [spyro port]
     }
     const int32_t test = RwCameraFrustumTestSphere(camera, world);  // 0 outside, 1 boundary, 2 inside
     if (test != 0 && !tooFar) {

@@ -1,0 +1,481 @@
+// [spyro port] The PC Settings screen (pc_settings.h).
+#include "spyro_port/pc_settings.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "Renderware/rt2d/Rt2d.h"
+#include "Renderware/rt2d/Rt2dTypes.h"
+#include "Spyro2008/logic/CKS08GameManager.h"
+#include "k2000/graphical/ui/CManager2d.h"
+#include "k2000/misc/Engine.h"
+#include "k2000/render/CRenderer.h"
+#include "platform/cell/pad.h"
+#include "platform/config.h"
+#include "platform/frame_loop.h"
+#include "platform/gfx/device.h"
+#include "platform/log.h"
+#include "platform/net/coop_session.h"
+#include "platform/sdl/app.h"
+#include "spyro_port/button_prompts.h"
+
+namespace spyro_port::settings {
+namespace {
+
+using dotd::platform::Config;
+using dotd::platform::MutableConfig;
+
+void Save(const char* key, const std::string& value) {
+    if (!dotd::platform::SaveIniValues({{key, value}})) DOTD_LOG("[spyro port] PC Settings: could not save %s", key);
+}
+
+struct Row {
+    const char* name;
+    const char* help;
+    std::vector<std::string> values;
+    std::function<int()> get;
+    std::function<void(int)> set;
+};
+
+// The resolution saved for the next start (-1: the one in use); the row shows it.
+int g_savedResolution = -1;
+
+const int kFpsChoices[] = {30, 60, 120, 144, 165, 240, 0};
+const std::pair<int, int> kResolutions[] = {{0, 0}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
+
+std::vector<Row> MakeRows() {
+    std::vector<Row> rows;
+    rows.push_back({"Button prompts", "The button pictures of the menus, the tutorials and the QTEs.", {"PS3", "Xbox 360"},
+                    [] { return MutableConfig().buttonPrompts == 1 ? 1 : 0; },
+                    [](int v) {
+                        MutableConfig().buttonPrompts = v;
+                        buttons::Apply();
+                        Save("button_prompts", v == 1 ? "xbox360" : "ps3");
+                    }});
+    rows.push_back({"Lock-on camera", "R3 in a fight locks the camera onto the nearest enemy. R3 again lets go.",
+                    {"Off", "On"}, [] { return MutableConfig().lockOnCamera ? 1 : 0; },
+                    [](int v) {
+                        MutableConfig().lockOnCamera = v != 0;
+                        Save("lockon_camera", v ? "1" : "0");
+                    }});
+    rows.push_back({"Draw distance", "Max keeps far away things drawn instead of hiding them at the game's distances.",
+                    {"Original", "Max"}, [] { return MutableConfig().drawDistanceMax ? 1 : 0; },
+                    [](int v) {
+                        MutableConfig().drawDistanceMax = v != 0;
+                        Save("draw_distance", v ? "max" : "original");
+                    }});
+    rows.push_back({"Bloom", "The glow around bright things.", {"Original", "Off"},
+                    [] { return MutableConfig().bloom ? 0 : 1; },
+                    [](int v) {
+                        MutableConfig().bloom = v == 0;
+                        Save("bloom", v == 0 ? "1" : "0");
+                    }});
+    rows.push_back({"Motion blur", "The blur of fast moves and hits.", {"Original", "Off"},
+                    [] { return MutableConfig().motionBlur ? 0 : 1; },
+                    [](int v) {
+                        MutableConfig().motionBlur = v == 0;
+                        Save("motion_blur", v == 0 ? "1" : "0");
+                    }});
+    rows.push_back({"Display mode", "F11 switches it too.", {"Window", "Full screen"},
+                    [] { return dotd::platform::sdl::IsFullscreenWindow() ? 1 : 0; },
+                    [](int v) {
+                        dotd::platform::sdl::SetFullscreenWindow(v != 0);
+                        MutableConfig().fullscreen = v != 0;
+                        Save("fullscreen", v ? "1" : "0");
+                    }});
+    rows.push_back({"VSync", "Waits for the display between frames (no tearing).", {"Off", "On"},
+                    [] { return MutableConfig().vsync ? 1 : 0; },
+                    [](int v) {
+                        MutableConfig().vsync = v != 0;
+                        dotd::platform::sdl::SetVsync(v != 0);
+                        Save("vsync", v ? "1" : "0");
+                    }});
+    {
+        std::vector<std::string> names;
+        for (int f : kFpsChoices) names.push_back(f == 0 ? "No cap" : std::to_string(f) + " fps");
+        rows.push_back({"Frame rate", "60 is the PS3 rate. No cap with VSync on follows the display.", names,
+                        [] {
+                            const int fps = MutableConfig().fps;
+                            for (int i = 0; i < static_cast<int>(std::size(kFpsChoices)); ++i) {
+                                if (kFpsChoices[i] == fps) return i;
+                            }
+                            return 1;
+                        },
+                        [](int v) {
+                            const int fps = kFpsChoices[v];
+                            MutableConfig().fps = fps;
+                            if (!dotd::platform::coop::IsActive()) dotd::platform::SetFps(fps);
+                            Save("fps", std::to_string(fps));
+                        }});
+    }
+    rows.push_back({"Anti-aliasing", "Smooths the edges of the 3D picture.",
+                    {"Off", "FXAA", "MSAA 2x", "MSAA 4x", "MSAA 8x"},
+                    [] {
+                        const int msaa = dotd::gfx::MsaaSamples();
+                        if (msaa >= 8) return 4;
+                        if (msaa >= 4) return 3;
+                        if (msaa >= 2) return 2;
+                        return dotd::gfx::FxaaEnabled() ? 1 : 0;
+                    },
+                    [](int v) {
+                        const int samples = v >= 2 ? (1 << (v - 1)) : 0;
+                        const bool fxaa = v == 1;
+                        const int got = dotd::gfx::SetAntialiasing(samples, fxaa);
+                        MutableConfig().msaa = got;
+                        MutableConfig().fxaa = fxaa;
+                        Save("msaa", std::to_string(got));
+                        Save("fxaa", fxaa ? "1" : "0");
+                    }});
+    {
+        std::vector<std::string> names;
+        for (const auto& [w, h] : kResolutions) {
+            names.push_back(w == 0 ? std::string("1280x720 PS3") : std::to_string(w) + "x" + std::to_string(h));
+        }
+        rows.push_back({"Resolution", "The pixels the game is drawn at. Takes effect the next time the game starts.", names,
+                        [] {
+                            if (g_savedResolution >= 0) return g_savedResolution;
+                            const Config& c = MutableConfig();
+                            for (int i = 0; i < static_cast<int>(std::size(kResolutions)); ++i) {
+                                if (kResolutions[i].first == c.renderWidth && kResolutions[i].second == c.renderHeight) return i;
+                            }
+                            return 0;
+                        },
+                        [](int v) {
+                            // (only saved: the frame buffers are made at the start)
+                            const auto [w, h] = kResolutions[v];
+                            Save("resolution", std::to_string(w) + "x" + std::to_string(h));
+                            g_savedResolution = v;
+                        }});
+    }
+    rows.push_back({"FPS counter", "The frame rate in the top right corner.", {"Off", "On"},
+                    [] { return MutableConfig().showFps ? 1 : 0; },
+                    [](int v) {
+                        MutableConfig().showFps = v != 0;
+                        Save("show_fps", v ? "1" : "0");
+                    }});
+    return rows;
+}
+
+// State (main thread).
+bool g_open = false;
+int g_row = 0;
+uint16_t g_prev1 = 0, g_prev2 = 0;
+uint16_t g_swallow1 = 0, g_swallow2 = 0;
+int g_repeatDir = 0, g_repeatFrames = 0;
+int g_openedFrames = 0;
+std::vector<Row>& Rows() {
+    static std::vector<Row> rows = MakeRows();
+    return rows;
+}
+
+// The menu the game shows (the top of its menu stack; -1 when none or not in the front end / pause).
+int TopMenu() {
+    if (g_pEngine == nullptr || g_pEngine->m_gameManager == nullptr) return -1;
+    const auto* manager = static_cast<const CKS08GameManager*>(g_pEngine->m_gameManager);
+    const uint32_t depth = manager->m_ui32MenuStackDepth;
+    if (depth == 0 || depth > 8) return -1;
+    return manager->m_aMenuStack[depth - 1];
+}
+bool OnOptionsScreen() {
+    const int menu = TopMenu();
+    return menu == 0x19 || menu == 0x17;
+}
+
+void Change(int delta) {
+    Row& row = Rows()[g_row];
+    const int count = static_cast<int>(row.values.size());
+    const int now = std::clamp(row.get(), 0, count - 1);
+    const int next = (now + delta + count) % count;
+    if (next == now) return;
+    row.set(next);
+    DOTD_LOG("[spyro port] PC Settings: %s = %s", row.name, row.values[next].c_str());
+}
+
+}  // namespace
+
+bool IsOpen() { return g_open; }
+
+bool FilterPad(int port, uint16_t words[24]) {
+    if (port != 0) return false;
+    uint16_t& d1 = words[CELL_PAD_BTN_OFFSET_DIGITAL1];
+    uint16_t& d2 = words[CELL_PAD_BTN_OFFSET_DIGITAL2];
+    const uint16_t press1 = d1 & ~g_prev1, press2 = d2 & ~g_prev2;
+    g_prev1 = d1;
+    g_prev2 = d2;
+    if (!g_open) {
+        // The buttons still held from closing the screen stay hidden until let go (Circle would else reach the game's
+        // Options screen as a new press and leave it too).
+        g_swallow1 &= d1;
+        g_swallow2 &= d2;
+        d1 &= static_cast<uint16_t>(~g_swallow1);
+        d2 &= static_cast<uint16_t>(~g_swallow2);
+        if ((press1 & CELL_PAD_CTRL_SELECT) != 0 && OnOptionsScreen() && !dotd::platform::coop::IsActive()) {
+            g_open = true;
+            g_openedFrames = 0;
+            DOTD_LOG("[spyro port] PC Settings: open");
+        } else {
+            return false;
+        }
+    }
+    ++g_openedFrames;
+    // Up / down: the d-pad or the left stick, repeating while held.
+    const int stickY = static_cast<int>(words[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_Y] & 0xff) - 0x80;
+    const int stickX = static_cast<int>(words[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X] & 0xff) - 0x80;
+    int dir = 0;  // 1 up, 2 down, 3 left, 4 right
+    if ((d1 & CELL_PAD_CTRL_UP) != 0 || stickY < -0x50) dir = 1;
+    else if ((d1 & CELL_PAD_CTRL_DOWN) != 0 || stickY > 0x50) dir = 2;
+    else if ((d1 & CELL_PAD_CTRL_LEFT) != 0 || stickX < -0x50) dir = 3;
+    else if ((d1 & CELL_PAD_CTRL_RIGHT) != 0 || stickX > 0x50) dir = 4;
+    bool fire = false;
+    if (dir != g_repeatDir) {
+        g_repeatDir = dir;
+        g_repeatFrames = 0;
+        fire = dir != 0;
+    } else if (dir != 0 && ++g_repeatFrames >= 24 && (g_repeatFrames - 24) % 6 == 0) {
+        fire = true;
+    }
+    const int rowCount = static_cast<int>(Rows().size());
+    if (fire && g_openedFrames > 1) {
+        if (dir == 1) g_row = (g_row + rowCount - 1) % rowCount;
+        if (dir == 2) g_row = (g_row + 1) % rowCount;
+        if (dir == 3) Change(-1);
+        if (dir == 4) Change(+1);
+    }
+    if (g_openedFrames > 1) {
+        if ((press2 & CELL_PAD_CTRL_CROSS) != 0) Change(+1);
+        if ((press2 & CELL_PAD_CTRL_CIRCLE) != 0 || (press1 & (CELL_PAD_CTRL_SELECT | CELL_PAD_CTRL_START)) != 0) {
+            g_open = false;
+            g_swallow1 = d1;
+            g_swallow2 = d2;
+            DOTD_LOG("[spyro port] PC Settings: closed");
+        }
+    }
+    // The game sees an idle pad while the screen is open (and in the frame it closes).
+    d1 = 0;
+    d2 = 0;
+    for (int i = CELL_PAD_BTN_OFFSET_ANALOG_RIGHT_X; i <= CELL_PAD_BTN_OFFSET_ANALOG_LEFT_Y; ++i) words[i] = 0x80;
+    for (int i = CELL_PAD_BTN_OFFSET_PRESS_RIGHT; i < 20; ++i) words[i] = 0;
+    return true;
+}
+
+// ---- drawing --------------------------------------------------------------------------------------------------------
+namespace {
+
+// A unit square path (0,0)-(1,1), placed with the CTM.
+Rt2dPath* UnitRect() {
+    static Rt2dPath* path = [] {
+        Rt2dPath* p = Rt2dPathCreate();
+        Rt2dPathRect(p, 0.0f, 0.0f, 1.0f, 1.0f);
+        Rt2dPathUnlock(p);
+        return p;
+    }();
+    return path;
+}
+Rt2dBrush* Brush() {
+    static Rt2dBrush* brush = Rt2dBrushCreate();
+    return brush;
+}
+void SetColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    RwRGBA c = {r, g, b, a};
+    Rt2dBrushSetRGBA(Brush(), &c, &c, &c, &c);
+}
+// A rectangle; y is the bottom edge (the 2D device's y grows upward).
+void FillRect(float x, float y, float w, float h, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    SetColor(r, g, b, a);
+    Rt2dCTMPush();
+    Rt2dCTMTranslate(x, y);
+    Rt2dCTMScale(w, h);
+    Rt2dPathFill(UnitRect(), Brush());
+    Rt2dCTMPop();
+}
+
+// A small arrow head pointing left (dir -1) or right (1), its middle at (x, y).
+void FillTriangle(float x, float y, float dir, float size, RwRGBA color) {
+    static Rt2dPath* s_tri = [] {
+        Rt2dPath* p = Rt2dPathCreate();
+        Rt2dPathMoveto(p, 1.0f, 0.0f);
+        Rt2dPathLineto(p, -0.6f, 0.9f);
+        Rt2dPathLineto(p, -0.6f, -0.9f);
+        Rt2dPathClose(p);
+        Rt2dPathUnlock(p);
+        return p;
+    }();
+    Rt2dBrushSetRGBA(Brush(), &color, &color, &color, &color);
+    Rt2dCTMPush();
+    Rt2dCTMTranslate(x, y);
+    Rt2dCTMScale(dir * size, size);
+    Rt2dPathFill(s_tri, Brush());
+    Rt2dCTMPop();
+}
+
+// Text in the font's encoding (16-bit characters when the font's flag 2 is set).
+struct FontText {
+    std::vector<uint16_t> wide;
+    std::string narrow;
+    const RwChar* Get(const Rt2dFont* font) const {
+        return (font->flag & 2) != 0 ? reinterpret_cast<const RwChar*>(wide.data()) : narrow.c_str();
+    }
+};
+FontText Encode(const std::string& s) {
+    FontText t;
+    t.narrow = s;
+    for (unsigned char c : s) t.wide.push_back(c);
+    t.wide.push_back(0);
+    return t;
+}
+FontText EncodeGlyph(int code) {
+    FontText t;
+    t.wide = {static_cast<uint16_t>(code), 0};
+    t.narrow = std::string(1, '?');
+    return t;
+}
+float TextWidth(Rt2dFont* font, const FontText& t, float height) {
+    return Rt2dFontGetStringWidth(font, t.Get(font), height);
+}
+// Text with a dark shadow; align 0 left, 1 centre, 2 right of x. y = the text's bottom.
+float DrawText(Rt2dFont* font, const std::string& s, float x, float y, float height, RwRGBA color, int align = 0) {
+    if (font == nullptr) return 0.0f;
+    const FontText t = Encode(s);
+    const float w = TextWidth(font, t, height);
+    if (align == 1) x -= w / 2;
+    if (align == 2) x -= w;
+    const float shadow = height * 0.06f;
+    RwRGBA black = {0, 0, 0, static_cast<uint8_t>(color.alpha * 3 / 4)};
+    const struct {
+        float x, y;
+        RwRGBA* c;
+    } passes[] = {{x + shadow, y - shadow, &black}, {x, y, &color}};
+    for (const auto& pass : passes) {
+        Rt2dBrushSetRGBA(Brush(), pass.c, pass.c, pass.c, pass.c);
+        Rt2dCTMPush();
+        Rt2dCTMTranslate(pass.x, pass.y);
+        RwV2d anchor = {0.0f, 0.0f};
+        Rt2dFontShow(font, t.Get(font), height, &anchor, Brush());
+        Rt2dCTMPop();
+    }
+    return w;
+}
+// A button glyph (0xe800 + 2 x button) from the font that has it; its width (0 when no font has it).
+float DrawButton(int button, float x, float y, float height) {
+    const buttons::Glyph glyph = buttons::FindGlyphFont(0xe800 + 2 * button);
+    if (glyph.font == nullptr) return 0.0f;
+    Rt2dFont* font = static_cast<Rt2dFont*>(const_cast<void*>(glyph.font));
+    const FontText t = EncodeGlyph(glyph.code);
+    if ((font->flag & 2) == 0) return 0.0f;  // (8-bit fonts cannot hold the code)
+    RwRGBA white = {255, 255, 255, 255};
+    Rt2dBrushSetRGBA(Brush(), &white, &white, &white, &white);
+    Rt2dCTMPush();
+    Rt2dCTMTranslate(x, y);
+    RwV2d anchor = {0.0f, 0.0f};
+    Rt2dFontShow(font, t.Get(font), height, &anchor, Brush());
+    Rt2dCTMPop();
+    return TextWidth(font, t, height);
+}
+constexpr int kButtonCross = 0xc, kButtonCircle = 0xe, kButtonSelect = 0x15;
+
+// The loaded font with the most of the letters this screen writes (the localised one has no '/', some level fonts
+// only capitals).
+Rt2dFont* PickFont(CManager2d* manager) {
+    static const char kWanted[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:().<>";
+    Rt2dFont* best = nullptr;
+    int bestCount = 0;
+    const uint32_t ids[] = {0x29a, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    for (uint32_t id : ids) {
+        Rt2dFont* font = manager->GetFont(id);
+        if (font == nullptr) continue;
+        int count = 0;
+        for (const char* c = kWanted; *c != 0; ++c) count += _rt2dFontCharIndex(font, static_cast<unsigned char>(*c)) >= 0;
+        if (count > bestCount) best = font, bestCount = count;
+    }
+    return best;
+}
+
+}  // namespace
+
+void Draw(CManager2d* manager) {
+    Rt2dFont* font = PickFont(manager);
+    if (font == nullptr) return;
+    const float aspect = manager->m_fAspect;
+    const RwRGBA white = {245, 240, 225, 255}, gold = {255, 214, 120, 255}, grey = {190, 185, 170, 255};
+    if (!g_open) {
+        // The hint on the game's Options screens.
+        if (!OnOptionsScreen() || dotd::platform::coop::IsActive()) return;
+        const float h = 0.038f, y = 0.035f;
+        const std::string label = "PC Settings";
+        const float labelW = TextWidth(font, Encode(label), h);
+        float x = aspect - 0.04f - labelW - h * 1.6f;
+        const float bw = DrawButton(kButtonSelect, x, y - h * 0.15f, h * 1.3f);
+        if (bw <= 0.0f) x += DrawText(font, "SELECT:", x, y, h, gold) + h * 0.3f;
+        else x += bw + h * 0.3f;
+        DrawText(font, label, x, y, h, white);
+        return;
+    }
+    std::vector<Row>& rows = Rows();
+    // The screen: the game dimmed, a dark panel with a gold frame.
+    FillRect(0.0f, 0.0f, aspect, 1.0f, 0, 0, 0, 150);
+    const float panelW = std::min(aspect - 0.1f, 1.25f), panelX = (aspect - panelW) / 2;
+    const float panelY = 0.07f, panelH = 0.86f;
+    FillRect(panelX - 0.004f, panelY - 0.004f, panelW + 0.008f, panelH + 0.008f, 200, 160, 80, 255);
+    FillRect(panelX, panelY, panelW, panelH, 18, 14, 22, 240);
+    DrawText(font, "PC SETTINGS", aspect / 2, panelY + panelH - 0.085f, 0.06f, gold, 1);
+    const float rowH = 0.047f, top = panelY + panelH - 0.15f, textH = 0.036f;
+    const float nameX = panelX + 0.06f, valueX = panelX + panelW - 0.06f;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const float y = top - static_cast<float>(i) * rowH;
+        const bool picked = static_cast<int>(i) == g_row;
+        if (picked) FillRect(panelX + 0.02f, y - 0.008f, panelW - 0.04f, rowH - 0.004f, 200, 160, 80, 70);
+        DrawText(font, rows[i].name, nameX, y, textH, picked ? gold : white);
+        const int value = std::clamp(rows[i].get(), 0, static_cast<int>(rows[i].values.size()) - 1);
+        const float w = DrawText(font, rows[i].values[value], valueX, y, textH, picked ? gold : grey, 2);
+        if (picked) {
+            // Arrows either side of the value (the game's fonts have no < >).
+            const float s = textH * 0.32f, cy = y + textH * 0.36f;
+            FillTriangle(valueX - w - 0.018f, cy, -1.0f, s, gold);
+            FillTriangle(valueX + 0.018f, cy, 1.0f, s, gold);
+        }
+    }
+    // The picked row's help, then the buttons.
+    // (The game's fonts have no brackets, colons or slashes: the texts keep to letters, digits, - . and commas.)
+    std::string help = rows[g_row].help;
+    if (std::strcmp(rows[g_row].name, "Button prompts") == 0 && rows[g_row].get() == 1) {
+        help += std::string(" Pictures from the ") + buttons::XboxSource() + ".";
+    }
+    if (std::strcmp(rows[g_row].name, "Resolution") == 0) {
+        const Config& c = MutableConfig();
+        help += " In use now " + (c.renderWidth == 0 ? std::string("1280x720") : std::to_string(c.renderWidth) + "x" + std::to_string(c.renderHeight)) + ".";
+    }
+    DrawText(font, help, aspect / 2, panelY + 0.095f, 0.03f, grey, 1);
+    float x = panelX + 0.06f;
+    const float by = panelY + 0.03f, bh = 0.04f;
+    float w = DrawButton(kButtonCross, x, by - bh * 0.2f, bh * 1.3f);
+    x += (w > 0 ? w + 0.01f : DrawText(font, "Cross", x, by, bh, gold) + 0.01f);
+    x += DrawText(font, "Change", x, by, bh, white) + 0.05f;
+    w = DrawButton(kButtonCircle, x, by - bh * 0.2f, bh * 1.3f);
+    x += (w > 0 ? w + 0.01f : DrawText(font, "Circle", x, by, bh, gold) + 0.01f);
+    DrawText(font, "Back", x, by, bh, white);
+}
+
+// ---- tests ----------------------------------------------------------------------------------------------------------
+void OpenForTest() {
+    g_open = true;
+    g_openedFrames = 2;
+}
+void CloseForTest() { g_open = false; }
+const char* DescribeForTest() {
+    static std::string text;
+    text.clear();
+    const std::vector<Row>& rows = Rows();
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const int v = std::clamp(rows[i].get(), 0, static_cast<int>(rows[i].values.size()) - 1);
+        text += (static_cast<int>(i) == g_row ? "> " : "  ") + std::string(rows[i].name) + ": " + rows[i].values[v] + "\n";
+    }
+    return text.c_str();
+}
+
+}  // namespace spyro_port::settings

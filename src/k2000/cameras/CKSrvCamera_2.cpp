@@ -44,6 +44,7 @@
 #include "k2000/services/CollisionDatas.h"
 #include "k2000/system/CTimeManager.h"
 #include "k2000/system/IKTime.h"
+#include "spyro_port/lockon.h"  // [spyro port] Lock-on camera
 
 namespace {
 
@@ -1752,9 +1753,12 @@ void CKSrvCamera::UpdateFrame(float frameTime) {
         m_v3RealAxisX = m_v3CalcAxisX;
         m_v3RealAxisY = m_v3CalcAxisY;
         m_v3RealAxisZ = m_v3CalcAxisZ;
+        // [spyro port] PC Settings "Lock-on camera" (src/spyro_port/lockon.h): the real pose turned toward the locked
+        // enemy; the node then looks at the real target (the calculation axes are the game's view).
+        const bool spyroView = spyro_port::lockon::OverrideView(this, frameTime);
         // The camera node: the axes and the position written (m_baTemporaryFlags bit 7), or the position and a look at the
         // real target.
-        if ((m_baTemporaryFlags & 0x80u) != 0) {
+        if ((m_baTemporaryFlags & 0x80u) != 0 && !spyroView) {
             RwFrame* frame = m_pCameraNode->m_pRwFrame;
             frame->modelling.right.x = m_v3CalcAxisX.x;
             frame->modelling.right.y = m_v3CalcAxisX.y;

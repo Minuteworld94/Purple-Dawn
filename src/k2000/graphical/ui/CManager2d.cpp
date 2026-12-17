@@ -69,6 +69,8 @@
 #include "platform/config.h"
 #include "platform/frame_loop.h"
 #include "platform/net/coop_session.h"
+#include "spyro_port/button_prompts.h"  // [spyro port]
+#include "spyro_port/spyro_port.h"      // [spyro port]
 #include "Renderware/rwcore/RwIm3D.h"
 #include "k2000/geometry/CGeometry.h"
 #include "k2000/graphical/ui/CKFlashManager.h"
@@ -163,6 +165,7 @@ void LoadFontTextures(IKFile* file, RwTexDictionary* dictionary) {
         RwStreamFindChunk(file->m_pRwStream, 0x18, nullptr, nullptr);
         RwImage* image = RwImageStreamRead(file->m_pRwStream);
         RwRaster* raster = Raster_CreateFromImage(g_pEngine->m_textureBank, image, 0, nullptr);
+        spyro_port::buttons::KeepFontPage(raster, image);  // [spyro port] Button prompts (a copy of the page)
         RwTexture* texture = RwTextureCreate(raster);
         // BUG(original): STRCPY without a limit into the 32-byte name and mask; the font files' names fit.
         std::strncpy(texture->name, name, sizeof(texture->name) - 1);
@@ -208,6 +211,7 @@ void LoadFonts(CManager2d* self, IKFile* file) {
         _rt2dFontDictionaryAdd(self->m_apFonts[id], name);
         name += sizeof(self->m_aszFontsName[0]);
     }
+    spyro_port::buttons::OnFontsLoaded(self);  // [spyro port] Button prompts (not reached when a font failed to load)
 }
 
 // 0x00063ac8 CManager2d_LoadLocalizedFonts_maybe (K_GAME_LOCALIZATION): the textures into a new
@@ -234,6 +238,7 @@ void LoadLocalizedFonts(CManager2d* self, IKFile* file) {
         _rt2dFontDictionaryAdd(self->m_pLocalizedFont, "TrcFont");
     }
     Rt2dFontTexDictionarySet(previousFonts);
+    spyro_port::buttons::OnFontsLoaded(self);  // [spyro port] Button prompts
 }
 
 }  // namespace
@@ -497,6 +502,7 @@ uint8_t CManager2d::RenderMsgBox() {
     RenderLock_Lock();
     CManager2d_DrawSystemMessageOverlay();  // 0x68ef0
     DrawFpsCounter(this);                   // PLATFORM (not in the original): --show-fps
+    spyro_port::DrawOverlay(this);          // [spyro port] the lock-on marker, the PC Settings screen
     RenderLock_Unlock();
     return 1;
 }

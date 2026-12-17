@@ -30,6 +30,7 @@
 //   [ ] 0x9a2e60  IKBoundingBox_GetClassGroup  [inline]
 //   [ ] 0x9a2e68  IKBoundingBox_GetClassId  [inline]
 #include "k2000/scenegraph/CZoneNode.h"
+#include "spyro_port/drawdist.h"  // [spyro port] Draw distance
 
 #include "k2000/graphical/memory/CKSpawnPool.h"
 #include "k2000/misc/ISpawnNode.h"
@@ -92,7 +93,8 @@ void CZoneNode::UpdateAndExtract(float /*maxDistanceSquared*/, RenderQueue** sta
             inside = s[3] <= point[0] && s[0] >= point[0] && s[5] <= point[2] && s[2] >= point[2] && s[4] <= point[1] &&
                      point[1] <= s[1];
         } else if (shape == 1) {
-            inside = Vec3_IsWithinRadius(s[3], s[4], s, point) != 0;
+            // [spyro port] Draw distance Max: a sphere zone (a view distance) holds the camera anywhere.
+            inside = spyro_port::drawdist::SphereZonesHold() || Vec3_IsWithinRadius(s[3], s[4], s, point) != 0;
         }
         if (inside) {
             hidden = 0;

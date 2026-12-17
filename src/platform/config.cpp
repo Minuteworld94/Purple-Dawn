@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -139,12 +140,31 @@ void Apply(Config& c, const std::string& key, const std::string& value) {
                          value.c_str());
     }
     else if (key.compare(0, 4, "key_") == 0) c.keyBindings.emplace_back(key.substr(4), value);  // (sdl/app.cpp checks them)
+    // [spyro port] PC Settings (config.h).
+    else if (key == "button_prompts") {
+        const std::string v = Lower(value);
+        if (v == "ps3" || v == "0") c.buttonPrompts = 0;
+        else if (v == "xbox360" || v == "xbox" || v == "360" || v == "1") c.buttonPrompts = 1;
+        else CONFIG_WARN("config: WARNING: dotd.ini: button_prompts '%s' ignored (use ps3 or xbox360)", value.c_str());
+    }
+    else if (key == "lockon_camera") c.lockOnCamera = std::atoi(value.c_str()) != 0;
+    else if (key == "draw_distance") {
+        const std::string v = Lower(value);
+        if (v == "original" || v == "0") c.drawDistanceMax = false;
+        else if (v == "max" || v == "1") c.drawDistanceMax = true;
+        else CONFIG_WARN("config: WARNING: dotd.ini: draw_distance '%s' ignored (use original or max)", value.c_str());
+    }
+    else if (key == "bloom") c.bloom = std::atoi(value.c_str()) != 0;
+    else if (key == "motion_blur") c.motionBlur = std::atoi(value.c_str()) != 0;
     else CONFIG_WARN("config: WARNING: dotd.ini: unknown key '%s'; ignored", key.c_str());
 }
+
+std::string g_iniPath;  // [spyro port] the dotd.ini read (ConfigIniPath)
 
 bool ReadIni(const std::string& path, Config& c) {
     std::ifstream in(path);
     if (!in) return false;
+    g_iniPath = path;  // [spyro port]
     std::string line;
     while (std::getline(in, line)) {
         line = Trim(line);
@@ -483,5 +503,73 @@ bool LoadConfig(int argc, char** argv, Config& out) {
 
 const Config& GetConfig() { return g_config; }
 Config& MutableConfig() { return g_config; }
+
+// [spyro port] (config.h)
+const std::string& ConfigIniPath() { return g_iniPath; }
+
+bool SaveIniValues(const std::vector<std::pair<std::string, std::string>>& values) {
+    const std::string path = g_iniPath.empty() ? std::string("dotd.ini") : g_iniPath;
+    std::vector<std::string> lines;
+    {
+        std::ifstream in(path);
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            lines.push_back(line);
+        }
+    }
+    // The key of a "key = value" line, and of a commented example "# key = value" (its key after the '#').
+    auto keyOf = [](const std::string& line, bool commented) -> std::string {
+        std::string t = Trim(line);
+        if (commented) {
+            if (t.empty() || t[0] != '#') return std::string();
+            t = Trim(t.substr(1));
+        } else if (t.empty() || t[0] == '#' || t[0] == ';' || t[0] == '[') {
+            return std::string();
+        }
+        const size_t eq = t.find('=');
+        if (eq == std::string::npos) return std::string();
+        const std::string key = Trim(t.substr(0, eq));
+        return key.find(' ') == std::string::npos ? key : std::string();
+    };
+    for (const auto& [key, value] : values) {
+        const std::string text = key + " = " + value;
+        bool done = false;
+        for (std::string& line : lines) {
+            if (keyOf(line, false) == key) {
+                line = text;
+                done = true;
+                break;
+            }
+        }
+        if (done) continue;
+        for (size_t i = 0; i < lines.size() && !done; ++i) {
+            if (keyOf(lines[i], true) == key) {
+                lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(i) + 1, text);
+                done = true;
+            }
+        }
+        if (!done) lines.push_back(text);
+    }
+    const std::string temp = path + ".tmp";
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        if (!out) return false;
+        for (const std::string& line : lines) out << line << "\r\n";
+        if (!out) return false;
+    }
+    std::error_code ec;
+    std::filesystem::rename(temp, path, ec);
+    if (ec) {
+        std::filesystem::remove(path, ec);
+        std::filesystem::rename(temp, path, ec);
+    }
+    if (ec) {
+        DOTD_LOG("config: could not save %s (%s)", path.c_str(), ec.message().c_str());
+        return false;
+    }
+    g_iniPath = path;
+    return true;
+}
 
 }  // namespace dotd::platform

@@ -60,3 +60,16 @@ vsync = 1
 # cache, so this takes a few seconds; the first run after a driver update takes about a minute (the menus run slowly
 # meanwhile). 0 = each program is built at its first use, as before. Command line: --shader-prebuild 0|1.
 # shader_prebuild = 1
+
+# [spyro port] PC Settings (in the game: Options, then SELECT). Every one is off / the original by default; the
+# screen saves its changes here.
+# Button pictures of the menus, tutorials and QTEs: ps3 (the original) or xbox360. The Xbox pictures come from the
+# file DOTD_XBOX_ICONS names, else xbox360_icons.bin next to this file, else built-in look-alikes.
+# button_prompts = ps3
+# Lock-on camera: R3 in a fight locks the camera onto the nearest enemy, R3 again lets go (off in online co-op).
+# lockon_camera = 0
+# Draw distance: original, or max (far objects, grass and props are not hidden or faded by distance).
+# draw_distance = original
+# Bloom (the glow around bright things) and motion blur: 1 = the original, 0 = off.
+# bloom = 1
+# motion_blur = 1

@@ -68,6 +68,18 @@ struct Config {
     // launcher's Controls dialog writes them. In dotd.ini order: action (without "key_"), keys.
     std::vector<std::pair<std::string, std::string>> keyBindings;
 
+    // [spyro port] PC Settings (src/spyro_port; the game's Options screens open them with SELECT, and they are saved
+    // here in dotd.ini). Every default is the PS3 game as it was.
+    // button_prompts = ps3 | xbox360: the button pictures of the menus, the tutorials and the QTEs.
+    int buttonPrompts = 0;
+    // lockon_camera = 0 | 1: R3 locks the camera onto the nearest enemy in a fight (R3 again lets go).
+    bool lockOnCamera = false;
+    // draw_distance = original | max: max keeps far things drawn instead of hiding them at the game's distances.
+    bool drawDistanceMax = false;
+    // bloom = 1 | 0: the glow around bright things (the HDR effect). motion_blur = 1 | 0: the blur of fast moves.
+    bool bloom = true;
+    bool motionBlur = true;
+
     // 2-player online P2P co-op (deterministic lockstep over UDP + UPnP auto-forwarding; platform/net/coop_session.h).
     // Activated only by command-line --coop-host / --coop-join so launching dotd.exe directly stays vanilla.
     enum class CoopMode : unsigned char { kOff = 0, kHost = 1, kJoin = 2 };
@@ -101,5 +113,13 @@ bool LoadConfig(int argc, char** argv, Config& out);
 // The configuration in use (set by LoadConfig).
 const Config& GetConfig();
 Config& MutableConfig();
+
+// [spyro port] The dotd.ini LoadConfig read ("dotd.ini" in the working directory, else next to the executable; empty
+// when there was none: then saving makes "dotd.ini" in the working directory).
+const std::string& ConfigIniPath();
+// [spyro port] Sets keys in that dotd.ini, keeping every other line and comment (as the launcher's Write-IniValues): an
+// existing "key = ..." line is replaced, else the line goes under its commented example ("# key = ..."), else at the
+// end. Written to a temporary file first, then moved over the old one. False when it could not be written.
+bool SaveIniValues(const std::vector<std::pair<std::string, std::string>>& values);
 
 }  // namespace dotd::platform

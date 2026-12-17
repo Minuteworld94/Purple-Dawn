@@ -14,6 +14,8 @@
 //   [x] 0xd5a78  SpawnInstance_ApplyTransform_maybe  (ISpawnNode::ApplyTransform, port-final F05)
 //   [x] 0xd5e20  SpawnInstance_CullAndUpdate_maybe  (ISpawnNode::CullAndUpdate, port-final F05)
 #include "k2000/misc/ISpawnNode.h"
+#include "spyro_port/drawdist.h"  // [spyro port] Draw distance
+#include <cfloat>  // [spyro port] FLT_MAX
 
 #include <cstring>
 
@@ -238,8 +240,10 @@ uint8_t ISpawnNode::CullAndUpdate(CNode* node, IKTime* clock) {
     const RwV3d& position = node->m_pRwFrame->ltm.pos;
     const CameraContext* context = static_cast<const CameraContext*>(g_pEngine->m_cameraContext);
     const RwV3d& camera = static_cast<const CSGMovable*>(context->m_pCamera)->m_pRwFrame->modelling.pos;
-    const float farDistance = render->m_fFar;
-    const float nearDistance = render->m_fNear;
+    // [spyro port] Draw distance Max: the props' pools neither fade nor end (the light rays' keep theirs).
+    const bool spyroKeep = spyro_port::drawdist::SpawnPoolKeepsFade(render->m_fNear);
+    const float farDistance = spyroKeep ? render->m_fFar : FLT_MAX;
+    const float nearDistance = spyroKeep ? render->m_fNear : FLT_MAX;
     const float dy = position.y - camera.y;
     const float dx = position.x - camera.x;
     const float dz = position.z - camera.z;

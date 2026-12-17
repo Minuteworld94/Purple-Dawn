@@ -89,4 +89,8 @@ typedef bool (*PadSource)(int port, uint16_t words[24]);
 void SetPadSource(PadSource source);  // nullptr = SDL
 // The raw words of a port from the current source (no change tracking; the system dialogs read it).
 bool ReadPadWords(int port, uint16_t words[24]);
+// [spyro port] A filter over the words the game reads (cellPadGetData only), after the source: the PC port's lock-on
+// takes R3, its PC Settings screen takes the whole pad while it is open (src/spyro_port). nullptr = none.
+typedef void (*PadFilter)(int port, uint16_t words[24]);
+void SetPadFilter(PadFilter filter);
 }

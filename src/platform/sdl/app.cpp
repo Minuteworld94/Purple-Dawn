@@ -692,6 +692,23 @@ void SetVsync(bool vsync) {
     if (g_window != nullptr) ChoosePacing();
 }
 
+// [spyro port] The PC Settings screen's "Display mode" (app.h).
+bool IsFullscreenWindow() {
+#ifndef __EMSCRIPTEN__
+    return IsFullscreen();
+#else
+    return false;
+#endif
+}
+
+void SetFullscreenWindow(bool on) {
+#ifndef __EMSCRIPTEN__
+    if (g_window != nullptr && IsFullscreen() != on) SetFullscreen(on);
+#else
+    (void)on;
+#endif
+}
+
 void GetDrawableSize(int* width, int* height) { SDL_GetWindowSizeInPixels(g_window, width, height); }
 
 void SetWindowSize(int width, int height) {
