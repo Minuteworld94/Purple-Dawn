@@ -54,6 +54,7 @@
 #include "k2000/logic/ui/CKLocText.h"
 #include "k2000/misc/JobQueue.h"
 #include "k2000/logic/ui/CLocManager.h"
+#include "spyro_port/save_screen.h"  // [spyro port]
 
 namespace {
 
@@ -185,7 +186,8 @@ void CManager2d_DrawSystemMessageOverlay() {
     if (g_bootLocLoaded == 0) return;
     CDefaultGameManager* gameManager = g_pEngine->m_gameManager;
     // A save-data request (vt+0x108): the screen dimmed with the shared black (opaque).
-    if (gameManager->Vf108() != 0) Draw2d_FullScreenColorQuad(kBlack);
+    // [spyro port] Not under the Xbox 360 save screens (the slot screen and the boxes are the game's own: save_screen.h).
+    if (gameManager->Vf108() != 0 && !spyro_port::savescreen::Showing()) Draw2d_FullScreenColorQuad(kBlack);
     if (s_state.m_count != 0) {
         Draw2d_FullScreenColorQuad(kBlack);
         const SystemMessageEntry* entry = &s_state.m_entries[s_state.m_count - 1];

@@ -66,6 +66,9 @@ vsync = 1
 # Button pictures of the menus, tutorials and QTEs: ps3 (the original) or xbox360. The Xbox pictures come from the
 # file DOTD_XBOX_ICONS names, else xbox360_icons.bin next to this file, else built-in look-alikes.
 # button_prompts = ps3
+# Save screen: ps3 (saves at once: the PS3's own system list is not there on PC) or xbox360 (the Xbox 360 game's
+# screens: "save your game?", five save slots, overwrite / delete, at a save point and at Load game).
+# save_screen = ps3
 # Lock-on camera: R3 in a fight locks the camera onto the nearest enemy, R3 again lets go (off in online co-op).
 # lockon_camera = 0
 # Draw distance: original, or max (far objects, grass and props are not hidden or faded by distance).

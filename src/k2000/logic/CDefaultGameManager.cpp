@@ -593,8 +593,12 @@ const uint16_t* LocTextString(const CKLocText* text) {
 }
 }  // namespace
 
+#include "spyro_port/save_screen.h"  // [spyro port]
+
 // 0x000167d0 IKGameManager_UpdateLoadGameFlow_maybe
 int32_t CDefaultGameManager::UpdateLoadGameFlow(uint8_t* done) {
+    // [spyro port] PC Settings "Save screen: Xbox 360": the 360's slot screen chooses the save (spyro_port/save_screen.h).
+    if (int32_t ported = 0; spyro_port::savescreen::UpdateLoadFlow(this, done, &ported)) return ported;
     SaveDataRequest& request = g_pEngine->m_gameLoop->m_saveDataRequest;
     if (m_bSaveRequestPosted == 0) {
         Vf23C();
@@ -642,6 +646,8 @@ int32_t CDefaultGameManager::UpdateLoadGameFlow(uint8_t* done) {
 
 // 0x000140a8 IKGameManager_UpdateSaveGameFlow_maybe (C2.8 save-menu)
 int32_t CDefaultGameManager::UpdateSaveGameFlow(uint8_t* done) {
+    // [spyro port] PC Settings "Save screen: Xbox 360": the 360's save flow instead (spyro_port/save_screen.h).
+    if (int32_t ported = 0; spyro_port::savescreen::UpdateSaveFlow(this, done, &ported)) return ported;
     SaveDataRequest& request = g_pEngine->m_gameLoop->m_saveDataRequest;
     if (m_bSaveRequestPosted == 0) {
         Vf234();  // vt+0x234

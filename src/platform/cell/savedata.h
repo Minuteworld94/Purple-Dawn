@@ -189,6 +189,14 @@ namespace dotd::platform {
 void SetSaveDataRoot(const char* path);
 const char* SaveDataRoot();
 
+// [spyro port] The Xbox 360 save screen (spyro_port/save_screen.h) chooses the folder itself: the next list save or list
+// load uses the folder `dirName` of the save root instead of the system list's answer (a save creates it; a load of a
+// missing folder answers CELL_SAVEDATA_RET_CANCEL). Once: the call after it uses the system list again. Null clears it.
+void SetSaveDataTarget(const char* dirName);
+// [spyro port] The folder `dirName` of the save root removed with its files (the 360 save screen's delete). True when it
+// is gone.
+bool DeleteSaveDataFolder(const char* dirName);
+
 // Reproducible runs (replays; new platform code, not in the original). The PS3's system UI takes frames between the list
 // callback and the stat callback (the list dialog), before the file callbacks and before the call returns; a pacer gives,
 // for each of those stages, the frame the worker waits for (-1: none). SaveDataAdvance(frame), called before each frame,

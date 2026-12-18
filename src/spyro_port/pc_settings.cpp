@@ -58,6 +58,13 @@ std::vector<Row> MakeRows() {
                         buttons::Apply();
                         Save("button_prompts", v == 1 ? "xbox360" : "ps3");
                     }});
+    rows.push_back({"Save screen",
+                    "PS3 saves at once (its system screen is not on PC). Xbox 360: the 360's five save slots.",
+                    {"PS3", "Xbox 360"}, [] { return MutableConfig().saveScreen == 1 ? 1 : 0; },
+                    [](int v) {
+                        MutableConfig().saveScreen = v;
+                        Save("save_screen", v == 1 ? "xbox360" : "ps3");
+                    }});
     rows.push_back({"Lock-on camera", "R3 in a fight locks the camera onto the nearest enemy. R3 again lets go.",
                     {"Off", "On"}, [] { return MutableConfig().lockOnCamera ? 1 : 0; },
                     [](int v) {

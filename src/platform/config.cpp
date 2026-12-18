@@ -147,6 +147,12 @@ void Apply(Config& c, const std::string& key, const std::string& value) {
         else if (v == "xbox360" || v == "xbox" || v == "360" || v == "1") c.buttonPrompts = 1;
         else CONFIG_WARN("config: WARNING: dotd.ini: button_prompts '%s' ignored (use ps3 or xbox360)", value.c_str());
     }
+    else if (key == "save_screen") {
+        const std::string v = Lower(value);
+        if (v == "ps3" || v == "0") c.saveScreen = 0;
+        else if (v == "xbox360" || v == "xbox" || v == "360" || v == "1") c.saveScreen = 1;
+        else CONFIG_WARN("config: WARNING: dotd.ini: save_screen '%s' ignored (use ps3 or xbox360)", value.c_str());
+    }
     else if (key == "lockon_camera") c.lockOnCamera = std::atoi(value.c_str()) != 0;
     else if (key == "draw_distance") {
         const std::string v = Lower(value);

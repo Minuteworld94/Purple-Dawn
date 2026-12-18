@@ -27,6 +27,15 @@ namespace {
 std::mutex g_rootMutex;
 std::string g_root;          // empty: the default, resolved on first use
 std::string g_lastDirName;   // the folder this run saved last (the list's answer next time)
+std::string g_target;        // [spyro port] SetSaveDataTarget: the next list save / load's folder (g_rootMutex)
+
+// [spyro port] The folder SetSaveDataTarget named (taken: the next call uses the system list again), or empty.
+std::string TakeTarget() {
+    std::lock_guard<std::mutex> lock(g_rootMutex);
+    std::string target;
+    target.swap(g_target);
+    return target;
+}
 
 std::string DefaultRoot() {
     if (const char* env = std::getenv("DOTD_SAVEDATA_DIR")) {
@@ -170,8 +179,8 @@ int32_t cellSaveDataListSave2(uint32_t /*version*/, CellSaveDataSetList* setList
 
     // The system's list (no UI): the folder saved last in this run when listed, else the new data offered, else the first
     // of the fixed list (the newest).
-    std::string dirName;
-    bool isNew = false;
+    std::string dirName = TakeTarget();  // [spyro port] the 360 save screen's slot, else the system's list
+    bool isNew = !dirName.empty();
     for (uint32_t i = 0; i < listSet.fixedListNum && dirName.empty(); ++i) {
         if (!g_lastDirName.empty() && g_lastDirName == listSet.fixedList[i].dirName) dirName = g_lastDirName;
     }
@@ -346,6 +355,13 @@ int32_t cellSaveDataListLoad2(uint32_t /*version*/, CellSaveDataSetList* setList
     CellSaveDataListSet listSet = {};
     funcList(&result, &listGet, &listSet);
     if (result.result < 0) return CELL_SAVEDATA_ERROR_CBRESULT;
+    // [spyro port] The 360 save screen's slot (SetSaveDataTarget): that folder, without the system's list.
+    const std::string target = TakeTarget();
+    if (!target.empty()) {
+        std::error_code ec;
+        if (!fs::is_directory(fs::path(root) / target, ec)) return CELL_SAVEDATA_RET_CANCEL;
+        return LoadFolder(root, target, setBuf, funcStat, funcFile, userdata);
+    }
     if (listSet.fixedListNum == 0) {
         dotd::platform::SystemMessageWait("There is no saved data.");
         return CELL_SAVEDATA_RET_CANCEL;
@@ -404,6 +420,25 @@ const char* SaveDataRoot() {
     static thread_local std::string root;
     root = Root();
     return root.c_str();
+}
+
+// [spyro port] savedata.h
+void SetSaveDataTarget(const char* dirName) {
+    std::lock_guard<std::mutex> lock(g_rootMutex);
+    g_target = dirName != nullptr ? dirName : "";
+}
+bool DeleteSaveDataFolder(const char* dirName) {
+    if (dirName == nullptr || *dirName == 0 || std::strchr(dirName, '/') != nullptr || std::strchr(dirName, '\\') != nullptr ||
+        std::strstr(dirName, "..") != nullptr) {
+        return false;  // a folder name, never a path
+    }
+    const fs::path folder = fs::path(Root()) / dirName;
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    if (g_lastDirName == dirName) g_lastDirName.clear();
+    const bool gone = !fs::exists(folder, ec);
+    DOTD_LOG("savedata: deleted %s%s", folder.string().c_str(), gone ? "" : " (FAILED)");
+    return gone;
 }
 
 void SetSaveDataPacer(SaveDataPacer pacer) {

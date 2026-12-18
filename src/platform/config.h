@@ -72,6 +72,10 @@ struct Config {
     // here in dotd.ini). Every default is the PS3 game as it was.
     // button_prompts = ps3 | xbox360: the button pictures of the menus, the tutorials and the QTEs.
     int buttonPrompts = 0;
+    // save_screen = ps3 | xbox360: ps3 saves at once (the PS3's own system list is not there on PC); xbox360 the Xbox 360
+    // game's screens (the question, the five slots, overwrite / delete, "Saving") at a save and at Load game
+    // (spyro_port/save_screen.h).
+    int saveScreen = 0;
     // lockon_camera = 0 | 1: R3 locks the camera onto the nearest enemy in a fight (R3 again lets go).
     bool lockOnCamera = false;
     // draw_distance = original | max: max keeps far things drawn instead of hiding them at the game's distances.

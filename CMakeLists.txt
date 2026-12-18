@@ -368,6 +368,11 @@ endforeach()
 add_executable(spyro_port_test tests/spyro_port/spyro_port_test.cpp tests/c15/boot_helper.cpp)
 dotd_test_setup(spyro_port_test)
 target_link_libraries(spyro_port_test PRIVATE dotd_game)
+# [spyro port] save_screen_test (not a ctest, the same needs): the Xbox 360 save screen at a save point and Load game's
+# slot screen (tests/spyro_port/save_screen_test.cpp).
+add_executable(save_screen_test tests/spyro_port/save_screen_test.cpp tests/c15/boot_helper.cpp)
+dotd_test_setup(save_screen_test)
+target_link_libraries(save_screen_test PRIVATE dotd_game)
 
 # fps_timing (not a ctest): the --fps N timing measurements, run by hand with DOTD_TEST_FPS (tests/c15/fps_timing.cpp).
 add_executable(fps_timing tests/c15/fps_timing.cpp tests/c15/boot_helper.cpp)
