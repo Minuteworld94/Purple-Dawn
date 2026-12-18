@@ -9,6 +9,10 @@ Purple Dawn is built on [XDD0043's Dawn of the Dragon decompilation](https://git
 emulator). Purple Dawn adds the options from my Xbox 360 recompilation of the game, including the Xbox 360
 version's own save screen and button prompts.
 
+> **This recomp is made with claude with bugtesting, feature suggestions and overall guidance done by me.**
+> if you have a problem with that, **ignore this project.** I will not tolerate outrage about AI usage in
+> **any form** and issues pertaining to this will be swiftly closed.
+
 > **No game files are included.** You need your own copy of the PS3 game (**BLUS30205**, USA).
 
 ## Features
