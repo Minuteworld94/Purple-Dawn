@@ -18,8 +18,8 @@ version's own save screen and button prompts.
 ## Features
 
 All of these are in the game's own menus: **pause → Options → SELECT** (Xbox controller: **Back / View**, keyboard:
-**Space**) opens **PC Settings**. It works from the main menu's Options too. Every option starts as the original game
-does it, and changes are saved to `dotd.ini`.
+**Space**) opens **PC Settings**.  It works from the main menu's Options too. Every option starts as the original game
+does it, and changes are saved to `dotd.ini`. I will be looking into porting these options into the game menus like my recompilation.
 
 | Option | What it does | Default |
 |---|---|---|
