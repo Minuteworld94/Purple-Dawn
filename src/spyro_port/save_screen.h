@@ -4,7 +4,7 @@
 // port answers without a screen (platform/cell/savedata.cpp): at a save point the game freezes for a moment and goes on.
 // The Xbox 360 game (same engine, same menus) shows its own screens instead, and they are all in the PS3 data too: the
 // slot screen (menu 0x12, CKS08MenuSelectSlot, five slots) and the game's message boxes. This file runs the 360's save and
-// load flows (the 360 executable's 0x820B1C50 and 0x820B3948, decompiled from the user's 360 copy) with the decomp's
+// load flows (the 360 executable's 0x820B1C50 and 0x820B3948, decompiled from a retail 360 copy) with the decomp's
 // own functions, mapped one for one through the 360 game manager's vtable (0x82077ef0):
 //   360 vt+0xb8  0x822B1950 -> CKS08GameManager::VfBC  (the slot screen opened)
 //   360 vt+0xc8  0x822B1A08 -> CKS08GameManager::VfCC  (one frame of it; the chosen slot and action)
