@@ -5,8 +5,7 @@
 <!-- TEMPLATE: put a screenshot in docs/media/ and show it here, for example:
 ![Purple Dawn](docs/media/purple-dawn.png) -->
 
-Purple Dawn is built on [XDD0043's Dawn of the Dragon decompilation](https://github.com/XDD0043/dotd-decomp), used
-with the author's permission. The decompilation rebuilds the PS3 game's code so it runs natively on Windows (no
+Purple Dawn is built on [XDD0043's Dawn of the Dragon decompilation](https://github.com/XDD0043/dotd-decomp). The decompilation rebuilds the PS3 game's code so it runs natively on Windows (no
 emulator). Purple Dawn adds the options from Minuteworld94's Xbox 360 recompilation of the game, including the Xbox 360
 version's own save screen and button prompts.
 
