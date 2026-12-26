@@ -15,6 +15,8 @@
 #include <tuple>
 #include <vector>
 
+#include <SDL3/SDL_filesystem.h>
+
 #include "Renderware/rt2d/Rt2d.h"
 #include "Renderware/rt2d/Rt2dTypes.h"
 #include "Renderware/rwcore/RwRaster.h"
@@ -63,7 +65,7 @@ struct Page {
     int w = 0, h = 0;
     std::vector<uint8_t> original;  // RGBA
     std::vector<uint8_t> current;
-    bool xbox = false;
+    int shown = 0;  // what its button glyphs show: 0 the PS3's own, 1 the 360's pictures, 2 the look-alikes
 };
 // A button glyph on a page (pixels, x1 / y1 excluded).
 struct GlyphRect {
@@ -78,9 +80,13 @@ struct GlyphRect {
 
 std::mutex g_mutex;
 std::map<RwRaster*, Page> g_pages;
-bool g_iconsReady = false;
-bool g_fromFile = false;
-std::array<Picture, kIconCount> g_icons;
+// The Xbox-style pictures: the 360's own (the file made from the player's 360 game; with the pressed ones when it has
+// them, g_xboxCells: whole font cells, drawn without a margin) and the look-alikes drawn here ("Claude").
+bool g_xboxTried = false, g_haveXbox = false, g_xboxCells = false;
+std::array<Picture, kIconCount> g_xbox, g_xboxPressed;
+bool g_claudeReady = false;
+std::array<Picture, kIconCount> g_claude;
+const char* const kShownNames[3] = {"PS3", "Xbox 360", "Claude"};
 
 // ---- the look-alikes ------------------------------------------------------------------------------------------------
 struct Color {
@@ -342,33 +348,55 @@ Picture LookAlike(int icon) {
 }
 
 // ---- the 360's own pictures (the player's file) ---------------------------------------------------------------------
+// env DOTD_XBOX_ICONS, else xbox360_icons.bin next to dotd.ini (without one, next to dotd.exe).
 std::string IconsFilePath() {
     if (const char* env = std::getenv("DOTD_XBOX_ICONS"); env != nullptr && *env != 0) return env;
     const std::string& ini = dotd::platform::ConfigIniPath();
-    std::filesystem::path dir = ini.empty() ? std::filesystem::path(".") : std::filesystem::path(ini).parent_path();
-    return (dir / "xbox360_icons.bin").string();
+    std::filesystem::path dir;  // (paths in the command line's code page, as the rest of dotd's; SDL's are UTF-8)
+    if (!ini.empty()) dir = std::filesystem::path(ini).parent_path();
+    else if (const char* base = SDL_GetBasePath(); base != nullptr) dir = std::filesystem::u8path(base);
+    try {
+        return (dir / "xbox360_icons.bin").string();
+    } catch (const std::exception&) {  // (a folder name the code page cannot write)
+        return "xbox360_icons.bin";
+    }
 }
 
-// "SICN", width, height (u32 each, little-endian), 24 rectangles (u16 x, y, w, h) in Icon order, then the RGBA atlas.
+// The 360 game's button numbers in its fonts (xbox360_icons.cpp) -> the picture each one is.
+constexpr Icon kIconOf360Button[kIconCount] = {kLUp,   kLDown, kLLeft, kLRight, kDUp, kDDown, kDLeft, kDRight,
+                                               kRUp,   kRDown, kRLeft, kRRight, kStart, kBack, kLS,  kRS,
+                                               kA,     kB,     kX,     kY,      kLT,    kRT,   kLB,  kRB};
+
+// The 360's pictures: "SIC2" (made from the player's 360 game by the launcher, xbox360_icons.cpp: the font's 48 button
+// cells, the pressed ones included) or "SICN" (the 360 recomp's ui_cache/icons.bin: width, height, 24 rectangles in
+// Icon order, the atlas). Both: u32 little-endian words, u16 x, y, w, h rectangles, an RGBA atlas.
 bool LoadIconsFile(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return false;
     uint32_t head[3] = {};
     in.read(reinterpret_cast<char*>(head), sizeof head);
-    if (!in || head[0] != 0x4E434953u || head[1] == 0 || head[2] == 0 || head[1] > 4096 || head[2] > 4096) {
+    const bool cells = head[0] == 0x32434953u;
+    if (!in || (!cells && head[0] != 0x4E434953u) || head[1] == 0 || head[2] == 0 || head[1] > 4096 || head[2] > 4096) {
         DOTD_LOG("[spyro port] button prompts: %s is not an icons file", path.c_str());
         return false;
     }
-    uint16_t rects[kIconCount][4] = {};
-    in.read(reinterpret_cast<char*>(rects), sizeof rects);
+    uint32_t count = kIconCount;
+    if (cells) in.read(reinterpret_cast<char*>(&count), sizeof count);
+    if (!in || count != (cells ? 2u : 1u) * kIconCount) {
+        DOTD_LOG("[spyro port] button prompts: %s has %u pictures", path.c_str(), count);
+        return false;
+    }
+    std::vector<uint16_t> rects(static_cast<size_t>(count) * 4);
+    in.read(reinterpret_cast<char*>(rects.data()), static_cast<std::streamsize>(rects.size() * 2));
     std::vector<uint8_t> atlas(static_cast<size_t>(head[1]) * head[2] * 4);
     in.read(reinterpret_cast<char*>(atlas.data()), static_cast<std::streamsize>(atlas.size()));
     if (!in) {
         DOTD_LOG("[spyro port] button prompts: %s is short", path.c_str());
         return false;
     }
-    for (int i = 0; i < kIconCount; ++i) {
-        const int x = rects[i][0], y = rects[i][1], w = rects[i][2], h = rects[i][3];
+    std::array<Picture, kIconCount> normal, pressed;
+    for (uint32_t i = 0; i < count; ++i) {
+        const int x = rects[i * 4], y = rects[i * 4 + 1], w = rects[i * 4 + 2], h = rects[i * 4 + 3];
         if (w == 0 || h == 0 || x + w > static_cast<int>(head[1]) || y + h > static_cast<int>(head[2])) return false;
         Picture pic = MakePicture(w, h);
         for (int py = 0; py < h; ++py) {
@@ -378,20 +406,38 @@ bool LoadIconsFile(const std::string& path) {
                 for (int k = 0; k < 4; ++k) d[k] = s[k] / 255.0f;
             }
         }
-        g_icons[i] = std::move(pic);
+        if (!cells) normal[i] = std::move(pic);
+        else ((i & 1) != 0 ? pressed : normal)[kIconOf360Button[i / 2]] = std::move(pic);
     }
+    g_xbox = std::move(normal);
+    g_xboxPressed = std::move(pressed);
+    g_xboxCells = cells;
     return true;
 }
 
-void EnsureIcons() {
-    if (g_iconsReady) return;
-    g_iconsReady = true;
+void EnsureXbox() {
+    if (g_xboxTried) return;
+    g_xboxTried = true;
     const std::string path = IconsFilePath();
-    g_fromFile = LoadIconsFile(path);
-    if (!g_fromFile) {
-        for (int i = 0; i < kIconCount; ++i) g_icons[i] = Trim(LookAlike(i));
+    g_haveXbox = LoadIconsFile(path);
+    if (g_haveXbox) DOTD_LOG("[spyro port] button prompts: Xbox 360 pictures from %s", path.c_str());
+    else DOTD_LOG("[spyro port] button prompts: no Xbox 360 pictures (%s); Xbox 360 shows the Claude ones", path.c_str());
+}
+
+void EnsureClaude() {
+    if (g_claudeReady) return;
+    g_claudeReady = true;
+    for (int i = 0; i < kIconCount; ++i) g_claude[i] = Trim(LookAlike(i));
+}
+
+// What the button glyphs show (g_mutex held): 0 PS3, 1 Xbox 360, 2 Claude (Xbox 360 without its pictures: Claude).
+int ShownLocked() {
+    const int setting = dotd::platform::GetConfig().buttonPrompts;
+    if (setting == 1) {
+        EnsureXbox();
+        return g_haveXbox ? 1 : 2;
     }
-    DOTD_LOG("[spyro port] button prompts: Xbox pictures from %s", g_fromFile ? path.c_str() : "the built-in look-alikes");
+    return setting == 2 ? 2 : 0;
 }
 
 // ---- the pages ------------------------------------------------------------------------------------------------------
@@ -410,14 +456,14 @@ void Sample(const Picture& pic, float x, float y, float out[4]) {
     }
 }
 
-// The glyph's rectangle cleared and the picture drawn in it, fitted and centred (pressed: smaller, lower, darker).
-void DrawInto(std::vector<uint8_t>& page, int pageW, const GlyphRect& g, const Picture& pic) {
+// The glyph's rectangle cleared and the picture drawn in it, fitted and centred (pressedLook: smaller, lower, darker,
+// for the pressed glyph of a picture that has no pressed one of its own).
+void DrawInto(std::vector<uint8_t>& page, int pageW, const GlyphRect& g, const Picture& pic, bool pressedLook, float margin) {
     const int cw = g.x1 - g.x0, ch = g.y1 - g.y0;
     if (cw <= 2 || ch <= 2 || pic.w == 0) return;
-    const float margin = 0.04f;
     float scale = std::min(cw * (1 - 2 * margin) / pic.w, ch * (1 - 2 * margin) / pic.h);
     float shiftY = 0.0f, shade = 1.0f;
-    if (g.pressed) {
+    if (pressedLook) {
         scale *= 0.9f;
         shiftY = ch * 0.04f;
         shade = 0.82f;
@@ -526,22 +572,24 @@ std::vector<GlyphRect> Collect(CManager2d* manager) {
 // Every kept page with button glyphs shown with the pictures of the setting (g_mutex held). force: send it again even
 // when it already shows them (a page just loaded).
 void ApplyLocked(CManager2d* manager, bool force) {
-    const bool xbox = dotd::platform::GetConfig().buttonPrompts == 1;
+    const int shown = ShownLocked();
+    if (shown == 2) EnsureClaude();
     const std::vector<GlyphRect> glyphs = Collect(manager);
     std::set<RwRaster*> rasters;
     for (const GlyphRect& g : glyphs) rasters.insert(g.raster);
-    if (xbox) EnsureIcons();
     int sent = 0;
     for (RwRaster* raster : rasters) {
         Page& page = g_pages[raster];
-        if (!force && page.xbox == xbox) continue;
+        if (!force && page.shown == shown) continue;
         page.current = page.original;
-        if (xbox) {
-            for (const GlyphRect& g : glyphs) {
-                if (g.raster == raster) DrawInto(page.current, page.w, g, g_icons[kIconOfButton[g.button]]);
-            }
+        for (const GlyphRect& g : glyphs) {
+            if (g.raster != raster || shown == 0) continue;
+            const Icon icon = kIconOfButton[g.button];
+            if (shown == 2) DrawInto(page.current, page.w, g, g_claude[icon], g.pressed, 0.04f);
+            else if (g.pressed && g_xboxPressed[icon].w > 0) DrawInto(page.current, page.w, g, g_xboxPressed[icon], false, 0.0f);
+            else DrawInto(page.current, page.w, g, g_xbox[icon], g.pressed, g_xboxCells ? 0.0f : 0.04f);
         }
-        if (xbox || !force) {  // (a fresh page already shows its own pixels)
+        if (shown != 0 || !force) {  // (a fresh page already shows its own pixels)
             RwImage* image = RwImageCreate(page.w, page.h, 32);
             if (image != nullptr && RwImageAllocatePixels(image) != nullptr) {
                 for (int y = 0; y < page.h; ++y) {
@@ -553,11 +601,10 @@ void ApplyLocked(CManager2d* manager, bool force) {
             }
             if (image != nullptr) RwImageDestroy(image);
         }
-        page.xbox = xbox;
+        page.shown = shown;
     }
     if (sent > 0) {
-        DOTD_LOG("[spyro port] button prompts: %s on %d font page(s), %zu glyphs", xbox ? "Xbox 360" : "PS3", sent,
-                 glyphs.size());
+        DOTD_LOG("[spyro port] button prompts: %s on %d font page(s), %zu glyphs", kShownNames[shown], sent, glyphs.size());
     }
 }
 
@@ -591,7 +638,7 @@ void OnFontsLoaded(CManager2d* manager) {
     for (auto it = g_pages.begin(); it != g_pages.end();) {
         it = used.count(it->first) != 0 ? std::next(it) : g_pages.erase(it);
     }
-    for (auto& [raster, page] : g_pages) page.xbox = false;  // the fresh pages show the PS3 glyphs
+    for (auto& [raster, page] : g_pages) page.shown = 0;  // the fresh pages show the PS3 glyphs
     ApplyLocked(manager, true);
 }
 
@@ -601,11 +648,26 @@ void Apply() {
     ApplyLocked(g_pEngine->m_manager2d, false);
 }
 
-const char* XboxSource() {
+int Shown() {
     std::lock_guard<std::mutex> lock(g_mutex);
-    EnsureIcons();
-    return g_fromFile ? "Xbox 360 icons file" : "built-in look-alikes";
+    return ShownLocked();
 }
+
+bool HaveXbox360Pictures() {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    EnsureXbox();
+    return g_haveXbox;
+}
+
+void RecheckXbox360Pictures() {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_haveXbox) return;
+    g_xboxTried = false;
+    EnsureXbox();
+    if (g_haveXbox && g_pEngine != nullptr) ApplyLocked(g_pEngine->m_manager2d, false);
+}
+
+std::string Xbox360PicturesPath() { return IconsFilePath(); }
 
 Glyph FindGlyphFont(int code) {
     Glyph glyph;

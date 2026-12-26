@@ -6,7 +6,8 @@
 // frame buffer size changes too (gfx::SetScreenSize), then the original's own refresh for that, dead on the PS3
 // (CameraContext::RefreshFrameBuffersIfResized 0xa5160): the camera context's rasters made again at the new size, the
 // field of view applied again for the new aspect (Hor+), and the 2D screen with every Flash interface's layout refreshed
-// (CManager2d::ChangeCam -> UpdateScreen -> CKFlashManager::RefreshSize). The post effects' rasters follow by themselves
+// (CManager2d::ChangeCam -> UpdateScreen -> CKFlashManager::RefreshSize); the video renderer's viewport size
+// (PS3Video_CreateShader, else the videos stay placed for the old size). The post effects' rasters follow by themselves
 // (CKPBuffer::EnsureRenderTargets compares the frame buffer's size every frame). The window takes the new picture's size
 // (sdl::FitWindowToPicture). Applied between frames, at CKGameLoop::RunFrame's start. Not in online co-op (both PCs keep
 // 1280x720; PC Settings does not open there either).

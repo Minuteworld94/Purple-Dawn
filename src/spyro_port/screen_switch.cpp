@@ -6,6 +6,7 @@
 #include "Renderware/rwcore/RwRaster.h"
 #include "k2000/cameras/CameraContext.h"
 #include "k2000/misc/CoreSingletons.h"
+#include "k2000/system/PS3Video.h"
 #include "platform/gfx/device.h"
 #include "platform/log.h"
 #include "platform/net/coop_session.h"
@@ -55,6 +56,10 @@ void ApplyPending() {
             }
             context->RefreshFrameBuffersIfResized();
         }
+        // The videos (the main menu's background, the loading screens, the cut scenes) are placed in pixels of the
+        // frame buffer through the viewport size the video renderer keeps from its start (CVideoManager InitRenderer):
+        // given the new one, as InitRenderer does.
+        PS3Video_CreateShader(static_cast<uint32_t>(size.gameWidth), static_cast<uint32_t>(size.gameHeight));
     }
     dotd::platform::sdl::FitWindowToPicture(size.pixelWidth, size.pixelHeight);
     DOTD_LOG("[spyro port] screen: %dx%d pixels, the game's frame buffer %dx%d (was %dx%d)", size.pixelWidth,

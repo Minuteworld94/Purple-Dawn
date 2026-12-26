@@ -378,6 +378,18 @@ target_link_libraries(save_screen_test PRIVATE dotd_game)
 add_executable(perf_test tests/spyro_port/perf_test.cpp tests/c15/boot_helper.cpp)
 dotd_test_setup(perf_test)
 target_link_libraries(perf_test PRIVATE dotd_game)
+# [spyro port] menu_switch_test (not a ctest, the same needs): the menus after the screen shape is switched while the game
+# runs, with pictures (tests/spyro_port/menu_switch_test.cpp).
+add_executable(menu_switch_test tests/spyro_port/menu_switch_test.cpp tests/c15/boot_helper.cpp)
+dotd_test_setup(menu_switch_test)
+target_link_libraries(menu_switch_test PRIVATE dotd_game)
+# [spyro port] xbox360_icons: the Xbox 360 button pictures read from the player's Xbox 360 game (DOTD_X360_GAME = its
+# disc image or folder; skipped without; tests/spyro_port/xbox360_icons_test.cpp).
+add_executable(xbox360_icons_test tests/spyro_port/xbox360_icons_test.cpp)
+dotd_test_setup(xbox360_icons_test)
+target_link_libraries(xbox360_icons_test PRIVATE dotd_game)
+add_test(NAME xbox360_icons COMMAND xbox360_icons_test)
+set_tests_properties(xbox360_icons PROPERTIES SKIP_RETURN_CODE 77)
 
 # fps_timing (not a ctest): the --fps N timing measurements, run by hand with DOTD_TEST_FPS (tests/c15/fps_timing.cpp).
 add_executable(fps_timing tests/c15/fps_timing.cpp tests/c15/boot_helper.cpp)

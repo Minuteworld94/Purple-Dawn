@@ -225,7 +225,10 @@ int main() {
     for (int i = 0; i < 600 && M()->m_gameState.m_ui8Current != 6; ++i) Step();
     Steps(90);
     Shot("01_main_menu_xbox");
-    std::printf("spyro_port_test: button pictures from the %s\n", spyro_port::buttons::XboxSource());
+    const bool haveXbox = spyro_port::buttons::HaveXbox360Pictures();
+    std::printf("spyro_port_test: Xbox 360 pictures %s\n",
+                haveXbox ? ("from " + spyro_port::buttons::Xbox360PicturesPath()).c_str() : "not there (Xbox 360 shows Claude's)");
+    Check(spyro_port::buttons::Shown() == (haveXbox ? 1 : 2), "Xbox 360 shows the 360 pictures, or Claude's without them");
     for (int k = 0; k < 6 && g_pCKGameLoop->m_mode == 5; ++k) {
         g_d2 = CELL_PAD_CTRL_CROSS;
         Steps(4);
@@ -259,6 +262,13 @@ int main() {
     SetPrompts(1);
     Steps(2);
     Shot("04_tutorial_xbox_again");
+    SetPrompts(2);
+    Steps(2);
+    Check(spyro_port::buttons::Shown() == 2, "Claude shows the look-alikes");
+    Shot("04b_tutorial_claude");
+    spyro_port::buttons::DumpGlyphSheet(std::string(g_shots) + "/glyphs_claude.png");
+    SetPrompts(1);
+    Steps(2);
     config.bloom = false;
     config.motionBlur = false;
     Steps(2);
@@ -353,14 +363,26 @@ int main() {
     Check(spyro_port::settings::IsOpen(), "SELECT on the Options screen opens PC Settings");
     std::printf("%s", spyro_port::settings::DescribeForTest());
     Shot("11_pc_settings");
-    Press(CELL_PAD_CTRL_RIGHT, 0, 20);
-    Check(config.buttonPrompts == 0, "Right on Button prompts switched to PS3");
-    std::printf("%s", spyro_port::settings::DescribeForTest());
-    Shot("12_pc_settings_ps3");
-    Press(CELL_PAD_CTRL_RIGHT, 0, 20);
-    Check(config.buttonPrompts == 1, "Right again switched back to Xbox 360");
-    Press(0, CELL_PAD_CTRL_CROSS, 20);
-    Check(config.buttonPrompts == 1 && spyro_port::settings::IsOpen(), "Cross on Button prompts left it as it was");
+    // Button prompts: Right steps Xbox 360 -> Claude -> PS3 -> Xbox 360; without the 360 pictures Xbox 360 is greyed out
+    // and Right goes past it (the setting shows Claude: Claude -> PS3 -> Claude -> PS3).
+    {
+        const int expect[3] = {haveXbox ? 2 : 0, haveXbox ? 0 : 2, haveXbox ? 1 : 0};
+        const char* names[3] = {"PS3", "Xbox 360", "Claude"};
+        const char* shots[3] = {"12_pc_settings_prompts_1", "12b_pc_settings_prompts_2", "12c_pc_settings_prompts_3"};
+        for (int k = 0; k < 3; ++k) {
+            Press(CELL_PAD_CTRL_RIGHT, 0, 20);
+            std::printf("%s", spyro_port::settings::DescribeForTest());
+            Shot(shots[k]);
+            char what[128];
+            std::snprintf(what, sizeof what, "Right %d on Button prompts picked %s%s", k + 1, names[expect[k]],
+                          !haveXbox && k == 1 ? " (past the greyed-out Xbox 360)" : "");
+            Check(config.buttonPrompts == expect[k] && spyro_port::buttons::Shown() == expect[k], what);
+        }
+        Press(0, CELL_PAD_CTRL_CROSS, 20);
+        Check(config.buttonPrompts == expect[2] && spyro_port::settings::IsOpen(), "Cross on Button prompts left it as it was");
+        SetPrompts(1);  // (the test's own setting back, in the folder's dotd.ini too)
+        dotd::platform::SaveIniValues({{"button_prompts", "xbox360"}});
+    }
     Press(CELL_PAD_CTRL_DOWN, 0, 10);
     Press(CELL_PAD_CTRL_DOWN, 0, 10);
     Press(CELL_PAD_CTRL_DOWN, 0, 10);

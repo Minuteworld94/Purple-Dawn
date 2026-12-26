@@ -13,6 +13,9 @@
     copied out once to %LOCALAPPDATA%\dotd\game. The game files are only ever read.
   - Graphics / Game: written to dotd.ini next to dotd.exe as soon as they change (README "Resolution",
     "Full screen", "Anti-aliasing").
+  - Xbox 360 prompts: your own Xbox 360 copy of the game (its disc image or the folder of its files, only read):
+    dotd.exe --xbox360-icons reads the Xbox 360 button pictures from it into xbox360_icons.bin next to dotd.exe, and
+    PC Settings' Button prompts can then show Xbox 360 (greyed out without them). Nothing of the 360 game is shipped.
   - Controls: the keyboard pad, the way RPCS3 sets it (click a button, press its key): dotd.ini key_<button> lines.
   Command-line options are for starting dotd.exe by hand (README); most have a dotd.ini line too.
 
@@ -35,6 +38,7 @@ $BuildDir = Join-Path $Root "build\windows-msvc"
 $ExeDir = Join-Path $BuildDir "Release"
 $Exe = Join-Path $ExeDir "dotd.exe"
 $Ini = Join-Path $ExeDir "dotd.ini"
+$Xbox360Icons = Join-Path $ExeDir "xbox360_icons.bin"  # [spyro port] the Xbox 360 button pictures (Choose-Xbox360Game)
 $StateDir = Join-Path $env:LOCALAPPDATA "dotd"       # the launcher's logs and job scripts; the .iso copy
 $IsoCopy = Join-Path $StateDir "game"
 # BLUS30205 (USA): the only version the port is made from.
@@ -589,6 +593,31 @@ $confirmLabel = New-Object System.Windows.Forms.Label
 $confirmLabel.Text = "Confirm button"
 $confirmLabel.AutoSize = $true
 Add-Row $gameGroup "Language" @($languageCombo, $confirmLabel, $confirmCombo)
+# [spyro port] The Xbox 360 button pictures, read from the player's own Xbox 360 copy of the game (Choose-Xbox360Game):
+# the button, then whether they are there, across the row's three columns.
+$x360Caption = New-Object System.Windows.Forms.Label
+$x360Caption.Text = "Xbox 360 prompts"
+$x360Caption.AutoSize = $true
+$x360Caption.Anchor = "Left"
+$x360Caption.Margin = New-Object System.Windows.Forms.Padding(0, (S 6), (S 10), (S 6))
+$x360Button = New-Object System.Windows.Forms.Button
+$x360Button.Text = "Xbox 360 game..."
+$x360Button.AutoSize = $true
+$x360Button.Margin = New-Object System.Windows.Forms.Padding(0)
+$x360Button.AccessibleName = "Xbox 360 game"
+$x360Label = New-Object System.Windows.Forms.Label
+$x360Label.AutoSize = $true
+$x360Label.Anchor = "Left"
+$x360Label.Margin = New-Object System.Windows.Forms.Padding((S 10), (S 3), 0, 0)
+$x360Row = New-Object System.Windows.Forms.FlowLayoutPanel
+$x360Row.AutoSize = $true
+$x360Row.WrapContents = $false
+$x360Row.Anchor = "Left"
+$x360Row.Margin = New-Object System.Windows.Forms.Padding(0, (S 3), 0, (S 3))
+$x360Row.Controls.AddRange(@($x360Button, $x360Label))
+$gameGroup.Controls.Add($x360Caption)
+$gameGroup.Controls.Add($x360Row)
+$gameGroup.SetColumnSpan($x360Row, 3)
 
 # Online Co-op (2P P2P).
 function Get-LanIpv4 {
@@ -742,6 +771,7 @@ $tips.SetToolTip($fxaaCheck, "An edge filter on the 3D picture (not the HUD), in
 $tips.SetToolTip($fpsCombo, "60 is the original's timing. Above it the game keeps its speed (60 Hz timing).")
 $tips.SetToolTip($coopFpsCombo, "Online Co-op sync rate (Host chooses for both players):`n- Best fit (30/60/120): starts at 60, steps up to 120 when both PCs + ping allow, steps down to 30 if either PC slows down.`n- Best fit (30/60): caps at 60, steps down to 30 if needed.`n- Hard lock 60: strict original PS3 60 Hz lockstep.`n- Hard lock 30: locked 30 Hz for low-spec PCs.")
 $tips.SetToolTip($coopFpsJoinCombo, "The Host controls the synchronized co-op frame rate.")
+$tips.SetToolTip($x360Button, "Your own Xbox 360 copy of the game (its disc image or its folder), only read: the launcher reads the`nXbox 360 button pictures from it, so PC Settings' Button prompts can show them.")
 
 # The log.
 $log = New-Object System.Windows.Forms.TextBox
@@ -966,6 +996,17 @@ $copyPubIpButton.add_Click({ Invoke-Safe {
 foreach ($combo in @($resolutionCombo, $fpsCombo)) { $combo.add_Leave($onChange) }  # (typed values)
 foreach ($check in @($fullscreenCheck, $a2cCheck, $fxaaCheck, $vsyncCheck, $showFpsCheck)) { $check.add_CheckedChanged($onChange) }
 
+# [spyro port] Whether the Xbox 360 button pictures are there.
+function Update-X360Label {
+    if (Test-Path -LiteralPath $Xbox360Icons) {
+        $x360Label.Text = "ready: pick Xbox 360 under Button prompts in PC Settings"
+        $x360Label.ForeColor = [System.Drawing.SystemColors]::ControlText
+    } else {
+        $x360Label.Text = "not set: Xbox 360 is greyed out in PC Settings"
+        $x360Label.ForeColor = [System.Drawing.SystemColors]::GrayText
+    }
+}
+
 function Update-GameLabel {
     $usr = Current-UsrDir
     if ($null -ne $usr) {
@@ -1065,6 +1106,7 @@ function Update-Buttons {
     $startButton.Enabled = (-not $busy) -or $playing
     $buildButton.Enabled = -not $busy
     $gameButton.Enabled = -not $busy
+    $x360Button.Enabled = -not $busy
 }
 
 # ---- build -----------------------------------------------------------------------------------------------------------
@@ -1279,10 +1321,10 @@ exit 0
     })
 }
 
-# The "what do you have" question, then a folder or file picker.
-function Choose-Game {
+# A question with a button per answer ($choices: @(tag, text) pairs): the tag of the one clicked, or $null.
+function Ask-Choice([string]$title, [string]$question, [object[]]$choices) {
     $ask = New-Object System.Windows.Forms.Form
-    $ask.Text = "Your copy of the game"
+    $ask.Text = $title
     $ask.Font = $UiFont
     $ask.FormBorderStyle = "FixedDialog"
     $ask.MaximizeBox = $false
@@ -1295,11 +1337,11 @@ function Choose-Game {
     $panel.AutoSize = $true
     $panel.Padding = New-Object System.Windows.Forms.Padding((S 12))
     $text = New-Object System.Windows.Forms.Label
-    $text.Text = "Where is your copy of The Legend of Spyro: Dawn of the Dragon (BLUS30205)?"
+    $text.Text = $question
     $text.AutoSize = $true
     $text.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, (S 10))
     $panel.Controls.Add($text)
-    foreach ($choice in @(@("Folder", "A folder dump of the disc (the folder holding PS3_GAME)..."), @("Iso", "A decrypted disc image (.iso)..."))) {
+    foreach ($choice in $choices) {
         $button = New-Object System.Windows.Forms.Button
         $button.Text = $choice[1]
         $button.Tag = $choice[0]
@@ -1319,8 +1361,18 @@ function Choose-Game {
     $ask.CancelButton = $cancel
     $ask.Controls.Add($panel)
     $script:GameChoice = $null
-    if ($ask.ShowDialog($form) -ne "OK") { return }
-    if ($script:GameChoice -eq "Iso") {
+    $answer = $ask.ShowDialog($form)
+    $ask.Dispose()
+    if ($answer -ne "OK") { return $null }
+    return $script:GameChoice
+}
+
+# The "what do you have" question, then a folder or file picker.
+function Choose-Game {
+    $choice = Ask-Choice "Your copy of the game" "Where is your copy of The Legend of Spyro: Dawn of the Dragon (BLUS30205)?" @(
+        @("Folder", "A folder dump of the disc (the folder holding PS3_GAME)..."), @("Iso", "A decrypted disc image (.iso)..."))
+    if ($null -eq $choice) { return }
+    if ($choice -eq "Iso") {
         $dialog = New-Object System.Windows.Forms.OpenFileDialog
         $dialog.Title = "Select the Dawn of the Dragon .iso"
         $dialog.Filter = "Disc images (*.iso)|*.iso|All files (*.*)|*.*"
@@ -1339,6 +1391,47 @@ function Choose-Game {
         return
     }
     Set-GameFolder $usr
+}
+
+# [spyro port] The Xbox 360 button pictures from the player's own Xbox 360 copy of the game: its disc image (.iso) or
+# the folder of its files (the one with default.xex). dotd.exe --xbox360-icons reads them (the first level's language
+# file, Data\LVL000\00LLC000.KXE) into xbox360_icons.bin next to dotd.exe; the game files are only read.
+function Choose-Xbox360Game {
+    if (-not (Test-Path -LiteralPath $Exe)) {
+        if (Ask-YesNo "dotd.exe reads the Xbox 360 pictures and is not built yet. Build it now (the first build takes several minutes)?") {
+            Start-Build $true { Choose-Xbox360Game }
+        }
+        return
+    }
+    $choice = Ask-Choice "Your Xbox 360 copy of the game" ("For the Xbox 360 button prompts: where is your Xbox 360 copy of The Legend " +
+        "of Spyro: Dawn of the Dragon?") @(
+        @("Iso", "The Xbox 360 disc image (.iso)..."), @("Folder", "A folder of its files (the one holding default.xex and Data)..."))
+    if ($null -eq $choice) { return }
+    if ($choice -eq "Iso") {
+        $dialog = New-Object System.Windows.Forms.OpenFileDialog
+        $dialog.Title = "Select the Xbox 360 Dawn of the Dragon disc image"
+        $dialog.Filter = "Disc images (*.iso)|*.iso|All files (*.*)|*.*"
+        if ($dialog.ShowDialog($form) -ne "OK") { return }
+        $source = $dialog.FileName
+    } else {
+        $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+        $dialog.Description = "Select the Xbox 360 game's folder (the one holding default.xex and Data)"
+        $dialog.ShowNewFolderButton = $false
+        if ($dialog.ShowDialog($form) -ne "OK") { return }
+        $source = $dialog.SelectedPath
+    }
+    [void](Start-BatchJob "Reading the Xbox 360 button pictures" "x360" @(
+        "@echo off", "cd /d `"$ExeDir`"", "`"$Exe`" --xbox360-icons `"$source`" 2>nul"
+    ) {
+        param($code)
+        Update-X360Label
+        if ($code -eq 0) {
+            Set-Status "Xbox 360 button prompts ready: pick Xbox 360 under Button prompts in PC Settings"
+        } else {
+            Set-Status "The Xbox 360 pictures were not read (see the log)"
+            Show-Message "The Xbox 360 button pictures could not be read: the log says why." "Warning"
+        }
+    })
 }
 
 # ---- controls ----------------------------------------------------------------------------------------------------------
@@ -1522,6 +1615,7 @@ $startButton.add_Click({ Invoke-Safe { On-Start } })
 $buildButton.add_Click({ Invoke-Safe { Start-Build $true $null } })
 $gameButton.add_Click({ Invoke-Safe { Choose-Game } })
 $gameLabel.add_Click({ if ($gameButton.Enabled) { Invoke-Safe { Choose-Game } } })
+$x360Button.add_Click({ Invoke-Safe { Choose-Xbox360Game } })
 $controlsButton.add_Click({ Invoke-Safe { Show-Controls } })
 $form.add_FormClosing({
     param($sender, $e)
@@ -1533,6 +1627,7 @@ $form.add_FormClosing({
 
 Load-Settings
 Update-GameLabel
+Update-X360Label
 Update-Buttons
 if (Test-Path -LiteralPath $Exe) {
     Set-Status "Ready"

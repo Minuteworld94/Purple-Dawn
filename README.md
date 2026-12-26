@@ -24,7 +24,7 @@ does it, and changes are saved to `dotd.ini`. Left / Right changes an option str
 
 | Option | What it does | Default |
 |---|---|---|
-| **Button prompts** | PS3 or Xbox 360 button pictures in the menus, tutorials and quick-time events | PS3 |
+| **Button prompts** | PS3, Xbox 360 or Claude button pictures in the menus, tutorials and quick-time events. Xbox 360 is the 360 version's own pictures, read from your Xbox 360 copy of the game (see [Xbox 360 button prompts](#xbox-360-button-prompts)); without it Xbox 360 is greyed out. Claude is Xbox-style look-alikes drawn by the port | PS3 |
 | **Save screen** | PS3 (saves straight away) or Xbox 360 (the 360 version's screens: "Do you want to save your game?", five save slots with chapter, progress and play time, overwrite and erase), at save points and in Load game | PS3 |
 | **Lock-on camera** | In a fight, R3 locks the camera on the nearest enemy; R3 again lets go | Off |
 | **Draw distance** | Original, or Max: far objects, grass and props stay visible instead of fading out | Original |
@@ -62,8 +62,18 @@ only ever read.
 **If Windows says `MSVCP140.dll` or `VCRUNTIME140.dll` is missing:** install Microsoft's
 [Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 
-**Real Xbox 360 button pictures (optional):** without them the game draws look-alike pictures. If you own the Xbox 360
-version, copy its `icons.bin`, rename the copy `xbox360_icons.bin` and put it next to `dotd.ini`.
+### Xbox 360 button prompts
+
+These are the Xbox 360 version's own pictures, so they can't be included: the launcher reads them from your own copy
+of the Xbox 360 game (optional).
+
+1. In the launcher, click **Xbox 360 game...** (in the Game box).
+2. Pick the Xbox 360 disc image (`.iso`), or the folder of its files (the one holding `default.xex` and `Data`).
+3. The launcher reads the pictures once and keeps them in `xbox360_icons.bin` next to `dotd.exe`. The disc image is
+   only read.
+4. In the game, open PC Settings and pick **Xbox 360** under **Button prompts**.
+
+Without the Xbox 360 game, **Claude** gives Xbox-style look-alike pictures instead.
 
 ## Controls
 

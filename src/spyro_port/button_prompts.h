@@ -1,17 +1,20 @@
-// [spyro port] Button prompts: PS3 (the original) or Xbox 360 (PC Settings "Button prompts", dotd.ini button_prompts).
+// [spyro port] Button prompts: PS3 (the original), Xbox 360 or Claude (PC Settings "Button prompts", dotd.ini
+// button_prompts = ps3 | xbox360 | claude).
 //
 // Every controller button the game shows - in the menus' help bars, the tutorials' texts, the QTE icons - is a glyph of
 // its bitmap fonts: the font character 0xe800 + 2 x the button (CKInput::GetActionButtonGlyph; + 1 is the same button
 // pressed, the QTEs' blink), the button numbered as PS3PadDevice decodes the pad (0..3 left stick up / down / left /
 // right, 4..7 d-pad, 8..0xb right stick, 0xc cross, square, circle, triangle, L1, L2, R1, R2, start, select, L3, R3).
-// The font pages are images loaded with each level (CManager2d's LoadFontTextures). For the Xbox 360 prompts the
-// rectangles of those glyphs are redrawn on the pages with the Xbox buttons (A for cross, B circle, X square, Y
+// The font pages are images loaded with each level (CManager2d's LoadFontTextures). For Xbox 360 and Claude the
+// rectangles of those glyphs are redrawn on the pages with Xbox-style buttons (A for cross, B circle, X square, Y
 // triangle, LB / RB / LT / RT, Start, Back, the sticks and the d-pad) and the pages sent again to the GPU; back to PS3
 // the kept original page goes back. Everything that shows a button picks it up, the QTEs included.
 //
-// The pictures: the Xbox 360 game's own button icons when a file of them is found (the 360 recomp's ui_cache/icons.bin,
-// "SICN": env DOTD_XBOX_ICONS, else xbox360_icons.bin next to dotd.ini) - the player's own copy, never shipped - else
-// look-alikes drawn here (no Microsoft art in the port).
+// The pictures: Xbox 360 the 360 game's own (its fonts' button glyphs, the pressed ones included), read from the
+// player's own 360 game by the launcher into xbox360_icons.bin next to dotd.ini (xbox360_icons.h; env DOTD_XBOX_ICONS
+// another file; the 360 recomp's ui_cache/icons.bin is read too) - never shipped: without the file Xbox 360 cannot be
+// picked (PC Settings greys it out) and a dotd.ini that asks for it shows Claude's. Claude: look-alikes drawn here
+// (no Microsoft art in the port).
 #pragma once
 #include <cstdint>
 #include <string>
@@ -30,8 +33,14 @@ void OnFontsLoaded(CManager2d* manager);
 // The setting changed (the PC Settings screen; main thread): the loaded pages redrawn.
 void Apply();
 
-// Which pictures the Xbox prompts use now: "Xbox 360 icons file" or "built-in look-alikes".
-const char* XboxSource();
+// What the button glyphs show now: 0 PS3, 1 Xbox 360, 2 Claude (the setting; Xbox 360 without its pictures: 2).
+int Shown();
+// The Xbox 360 pictures are there (the file made from the player's 360 game); Recheck: look for the file again when it
+// was not there (PC Settings opening: the launcher may have made it meanwhile).
+bool HaveXbox360Pictures();
+void RecheckXbox360Pictures();
+// Where they are kept (and where dotd --xbox360-icons writes them).
+std::string Xbox360PicturesPath();
 
 // Test (tests/spyro_port): the button glyphs of the loaded fonts, written as a picture (PNG) with each glyph's code
 // under it; and the font page of glyph `code` of the font that has it (0 when none) - for the overlay's own prompts.

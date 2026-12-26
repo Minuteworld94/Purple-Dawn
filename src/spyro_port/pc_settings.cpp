@@ -45,6 +45,9 @@ struct Row {
     std::function<void(int)> set;
     // Cross / A: what the row does with its value (null: nothing; Left / Right change such a row at once).
     std::function<void()> apply = nullptr;
+    // Whether a value can be picked now (null: all can): Left / Right go past the others, shown greyed out.
+    std::function<bool(int)> available = nullptr;
+    bool showAll = false;  // every value shown side by side, the one in use bright
 };
 
 const int kFpsChoices[] = {30, 60, 120, 144, 165, 240, 0};
@@ -118,13 +121,17 @@ void ApplyScreen() {
 
 std::vector<Row> MakeRows() {
     std::vector<Row> rows;
-    rows.push_back({"Button prompts", "The button pictures of the menus, the tutorials and the QTEs.", {"PS3", "Xbox 360"},
-                    [] { return MutableConfig().buttonPrompts == 1 ? 1 : 0; },
+    // Xbox 360: the 360 game's own pictures, there once the launcher has read them from the player's 360 game; Claude:
+    // look-alikes drawn by the port (button_prompts.h).
+    rows.push_back({"Button prompts", "The button pictures of the menus, the tutorials and the QTEs.",
+                    {"PS3", "Xbox 360", "Claude"}, [] { return buttons::Shown(); },
                     [](int v) {
                         MutableConfig().buttonPrompts = v;
                         buttons::Apply();
-                        Save("button_prompts", v == 1 ? "xbox360" : "ps3");
+                        Save("button_prompts", v == 1 ? "xbox360" : v == 2 ? "claude" : "ps3");
                     }});
+    rows.back().available = [](int v) { return v != 1 || buttons::HaveXbox360Pictures(); };
+    rows.back().showAll = true;
     rows.push_back({"Save screen",
                     "PS3 saves at once (its system screen is not on PC). Xbox 360: the 360's five save slots.",
                     {"PS3", "Xbox 360"}, [] { return MutableConfig().saveScreen == 1 ? 1 : 0; },
@@ -255,7 +262,11 @@ void Change(int delta) {
     Row& row = Rows()[g_row];
     const int count = static_cast<int>(row.values.size());
     const int now = std::clamp(row.get(), 0, count - 1);
-    const int next = (now + delta + count) % count;
+    int next = now;
+    for (int k = 0; k < count; ++k) {  // (past the values that cannot be picked now)
+        next = (next + delta + count) % count;
+        if (!row.available || row.available(next)) break;
+    }
     if (next == now) return;
     row.set(next);
     DOTD_LOG("[spyro port] PC Settings: %s = %s", row.name, row.values[next].c_str());
@@ -282,6 +293,7 @@ bool FilterPad(int port, uint16_t words[24]) {
         if ((press1 & CELL_PAD_CTRL_SELECT) != 0 && OnOptionsScreen() && !dotd::platform::coop::IsActive()) {
             g_open = true;
             g_openedFrames = 0;
+            buttons::RecheckXbox360Pictures();  // (the launcher may have read them since the game started)
             DOTD_LOG("[spyro port] PC Settings: open");
         } else {
             return false;
@@ -471,6 +483,7 @@ void Draw(CManager2d* manager) {
     if (font == nullptr) return;
     const float aspect = manager->m_fAspect;
     const RwRGBA white = {245, 240, 225, 255}, gold = {255, 214, 120, 255}, grey = {190, 185, 170, 255};
+    const RwRGBA dim = {130, 125, 115, 255}, greyedOut = {72, 68, 64, 255};
     if (!g_open) {
         // The hint on the game's Options screens.
         if (!OnOptionsScreen() || dotd::platform::coop::IsActive()) return;
@@ -500,7 +513,21 @@ void Draw(CManager2d* manager) {
         if (picked) FillRect(panelX + 0.02f, y - 0.008f, panelW - 0.04f, rowH - 0.004f, 200, 160, 80, 70);
         DrawText(font, rows[i].name, nameX, y, textH, picked ? gold : white);
         const int value = std::clamp(rows[i].get(), 0, static_cast<int>(rows[i].values.size()) - 1);
-        const float w = DrawText(font, rows[i].values[value], valueX, y, textH, picked ? gold : grey, 2);
+        float w = 0.0f;
+        if (rows[i].showAll) {
+            // Every value from the right, the one in use bright, the others dim, one that cannot be picked dark.
+            const float gap = textH * 0.9f;
+            float right = valueX;
+            for (int k = static_cast<int>(rows[i].values.size()) - 1; k >= 0; --k) {
+                const bool can = !rows[i].available || rows[i].available(k);
+                const RwRGBA color = k == value ? (picked ? gold : grey) : can ? dim : greyedOut;
+                const float vw = DrawText(font, rows[i].values[k], right, y, textH, color, 2);
+                right -= vw + gap;
+                w += vw + (k > 0 ? gap : 0.0f);
+            }
+        } else {
+            w = DrawText(font, rows[i].values[value], valueX, y, textH, picked ? gold : grey, 2);
+        }
         if (picked) {
             // Arrows either side of the value (the game's fonts have no < >).
             const float s = textH * 0.32f, cy = y + textH * 0.36f;
@@ -511,13 +538,13 @@ void Draw(CManager2d* manager) {
     // The picked row's help, then the buttons.
     // (The game's fonts have no brackets, colons or slashes: the texts keep to letters, digits, - . and commas.)
     std::string help = rows[g_row].help;
-    if (std::strcmp(rows[g_row].name, "Button prompts") == 0 && rows[g_row].get() == 1) {
-        help += std::string(" Pictures from the ") + buttons::XboxSource() + ".";
+    if (std::strcmp(rows[g_row].name, "Button prompts") == 0 && !buttons::HaveXbox360Pictures()) {
+        help = "Xbox 360 needs your own Xbox 360 copy of the game, picked in the launcher.";
     }
     const bool applies = static_cast<bool>(rows[g_row].apply);
     if (applies) {
         const Config& c = MutableConfig();
-        help += std::string(" Press ") + (c.buttonPrompts == 1 ? "A" : "Cross") + " to switch to the one shown. In use now " +
+        help += std::string(" Press ") + (buttons::Shown() != 0 ? "A" : "Cross") + " to switch to the one shown. In use now " +
                 (c.renderWidth == 0 ? std::string("1280x720") : std::to_string(c.renderWidth) + "x" + std::to_string(c.renderHeight)) + ".";
     }
     DrawText(font, help, aspect / 2, panelY + 0.095f, 0.03f, grey, 1);

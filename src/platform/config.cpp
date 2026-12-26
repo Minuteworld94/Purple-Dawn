@@ -145,7 +145,8 @@ void Apply(Config& c, const std::string& key, const std::string& value) {
         const std::string v = Lower(value);
         if (v == "ps3" || v == "0") c.buttonPrompts = 0;
         else if (v == "xbox360" || v == "xbox" || v == "360" || v == "1") c.buttonPrompts = 1;
-        else CONFIG_WARN("config: WARNING: dotd.ini: button_prompts '%s' ignored (use ps3 or xbox360)", value.c_str());
+        else if (v == "claude" || v == "2") c.buttonPrompts = 2;
+        else CONFIG_WARN("config: WARNING: dotd.ini: button_prompts '%s' ignored (use ps3, xbox360 or claude)", value.c_str());
     }
     else if (key == "save_screen") {
         const std::string v = Lower(value);
@@ -236,6 +237,7 @@ const Option kOptions[] = {
     {"--no-shader-list", Value::kNone, true},
     {"--selftest-fs", Value::kNone, true},
     {"--check-game", Value::kNone, true},
+    {"--xbox360-icons", Value::kText, true},  // [spyro port]
 };
 
 const Option* FindOption(const char* name) {

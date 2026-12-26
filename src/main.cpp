@@ -15,6 +15,9 @@
 //   dotd --selftest-fs            read GAME.KP3 and list USRDIR through the cellFs shim, then exit
 //   dotd --check-game             check the configured USRDIR (game files, the shader sources from EBOOT.elf or the
 //                                 disc's EBOOT.BIN) and that this build plays videos, then exit (0 = ready; setup.ps1)
+//   dotd --xbox360-icons PATH     [spyro port] read the Xbox 360 button pictures from the player's Xbox 360 game (its
+//                                 disc image or folder) into xbox360_icons.bin next to dotd.ini, then exit (0 = done;
+//                                 the launcher's "Xbox 360 game" row; spyro_port/xbox360_icons.h)
 #include <SDL3/SDL_main.h>
 
 #include <cstdint>
@@ -39,6 +42,8 @@
 #include "platform/sdl/android_bridge.h"
 #include "platform/sdl/app.h"
 #include "platform/video/bink.h"
+#include "spyro_port/button_prompts.h"
+#include "spyro_port/xbox360_icons.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #include "platform/web/web.h"
@@ -86,6 +91,19 @@ int CheckGame(const dotd::platform::Config& cfg) {
     if (problems == 0) std::printf("ok: ready to play\n");
     std::fflush(stdout);
     return problems == 0 ? 0 : 1;
+}
+
+// [spyro port] --xbox360-icons PATH: "ok: ..." or "error: ..." (the launcher shows the line).
+int ExtractXbox360Icons(const char* source) {
+    if (source == nullptr) {
+        std::printf("error: --xbox360-icons needs the Xbox 360 game's disc image or folder after it\n");
+        return 1;
+    }
+    std::string message;
+    const bool ok = spyro_port::xbox360::ExtractButtonIcons(source, spyro_port::buttons::Xbox360PicturesPath(), &message);
+    std::printf("%s: %s\n", ok ? "ok" : "error", message.c_str());
+    std::fflush(stdout);
+    return ok ? 0 : 1;
 }
 
 int SelfTestFs() {
@@ -226,6 +244,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--selftest-fs") == 0) return SelfTestFs();
         if (std::strcmp(argv[i], "--check-game") == 0) return CheckGame(cfg);
+        if (std::strcmp(argv[i], "--xbox360-icons") == 0) return ExtractXbox360Icons(i + 1 < argc ? argv[i + 1] : nullptr);
         if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) frameLimit = std::atol(argv[++i]);
         if (std::strcmp(argv[i], "--headless") == 0) headless = true;
         if (std::strcmp(argv[i], "--test-pattern") == 0) testPattern = true;

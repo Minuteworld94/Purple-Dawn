@@ -70,7 +70,8 @@ struct Config {
 
     // [spyro port] PC Settings (src/spyro_port; the game's Options screens open them with SELECT, and they are saved
     // here in dotd.ini). Every default is the PS3 game as it was.
-    // button_prompts = ps3 | xbox360: the button pictures of the menus, the tutorials and the QTEs.
+    // button_prompts = ps3 | xbox360 | claude (0 | 1 | 2): the button pictures of the menus, the tutorials and the QTEs;
+    // xbox360 the 360 game's own, read from the player's 360 game (spyro_port/button_prompts.h), claude look-alikes.
     int buttonPrompts = 0;
     // save_screen = ps3 | xbox360: ps3 saves at once (the PS3's own system list is not there on PC); xbox360 the Xbox 360
     // game's screens (the question, the five slots, overwrite / delete, "Saving") at a save and at Load game
