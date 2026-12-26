@@ -54,6 +54,12 @@ void SetResolutionScale(float scale);
 // resolution scale (which still applies on top). False, and nothing changes, when the size needs another game size
 // (another aspect: only --resolution at the start gives that).
 bool SetPixelSize(int width, int height);
+// [spyro port] Another screen size while the game runs, the game's size too (another shape: PC Settings' Resolution and
+// Screen shape, spyro_port/screen_switch.h). From now on InternalWidth / InternalHeight answer the new game size and the
+// internal target and the screen-sized targets have the new pixels; the game's own rasters of the old size are its to
+// make again (CameraContext::RefreshFrameBuffersIfResized, CKPBuffer::EnsureRenderTargets). Between frames only. The same
+// game size: SetPixelSize.
+bool SetScreenSize(const ScreenSize& size);
 
 // ---- anti-aliasing (not in the original: its PSGL device had no multisampling) ---------------------------------
 // MSAA `samples` (0 off, 2 / 4 / 8 / 16: brought down to the driver's GL_MAX_SAMPLES, or further while the surfaces

@@ -19,7 +19,8 @@ version's own save screen and button prompts.
 
 All of these are in the game's own menus: **pause → Options → SELECT** (Xbox controller: **Back / View**, keyboard:
 **Space**) opens **PC Settings**.  It works from the main menu's Options too. Every option starts as the original game
-does it, and changes are saved to `dotd.ini`. I will be looking into porting these options into the game menus like my recompilation.
+does it, and changes are saved to `dotd.ini`. Left / Right changes an option straight away; for **Resolution** and
+**Screen shape**, pick one with Left / Right and press **Cross (A)** to switch to it on the spot, no restart. I will be looking into porting these options into the game menus like my recompilation.
 
 | Option | What it does | Default |
 |---|---|---|
@@ -29,7 +30,7 @@ does it, and changes are saved to `dotd.ini`. I will be looking into porting the
 | **Draw distance** | Original, or Max: far objects, grass and props stay visible instead of fading out | Original |
 | **Bloom** | The glow around bright things, on or off | On |
 | **Motion blur** | On or off | On |
-| **Screen shape** | Standard (16:9), Ultrawide (21:9) or Super ultrawide (32:9). The 3D view gets wider and the health bars and menus move out to the screen's edges; videos and the main menu's background stay 16:9 with black bars at the sides. It sets the resolution to the wide size (for example 2560x1080 or 3440x1440) and takes effect the next time the game starts. On a 16:9 screen the picture shows with black bars above and below. Online co-op stays 16:9 | Standard |
+| **Screen shape** | Standard (16:9), Ultrawide (21:9) or Super ultrawide (32:9). The 3D view gets wider and the health bars and menus move out to the screen's edges; videos and the main menu's background stay 16:9 with black bars at the sides. It sets the resolution to the wide size (for example 2560x1080 or 3440x1440) and switches the moment you press Cross (A). On a 16:9 screen the picture shows with black bars above and below. Online co-op stays 16:9 | Standard |
 | **Display** | Full screen or window, resolution, VSync, frame rate, anti-aliasing, FPS counter | |
 
 From the decompilation: any resolution, MSAA / FXAA, unlocked frame rate, gamepads with no setup, keyboard controls,

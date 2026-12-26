@@ -25,6 +25,7 @@
 #include "platform/net/coop_session.h"
 #include "platform/sdl/app.h"
 #include "spyro_port/button_prompts.h"
+#include "spyro_port/screen_switch.h"
 
 namespace spyro_port::settings {
 namespace {
@@ -42,18 +43,22 @@ struct Row {
     std::vector<std::string> values;
     std::function<int()> get;
     std::function<void(int)> set;
+    // Cross / A: what the row does with its value (null: nothing; Left / Right change such a row at once).
+    std::function<void()> apply = nullptr;
 };
 
 const int kFpsChoices[] = {30, 60, 120, 144, 165, 240, 0};
 
 // The Resolution row's heights, and their widths for each Screen shape: 16:9, 21:9 (the ultrawide monitors' 2560x1080,
 // 3440x1440 and 5120x2160) and 32:9. A shape other than 16:9 widens the game's view (platform/gfx/device.h
-// ScreenSizeFor, the --resolution path). Both rows save `resolution` (16:9 at 720 as 0x0, the PS3's).
+// ScreenSizeFor, the --resolution path). Both rows save `resolution` (16:9 at 720 as 0x0, the PS3's) and apply it at
+// once (screen_switch.h).
 const int kHeights[] = {720, 900, 1080, 1440, 2160};
 const int kWidths[3][5] = {{1280, 1600, 1920, 2560, 3840}, {1720, 2150, 2560, 3440, 5120}, {2560, 3200, 3840, 5120, 7680}};
-// The choices saved for the next start (-1: the ones in use); the rows show them.
-int g_savedResolution = -1;
-int g_savedShape = -1;
+// A choice picked with Left / Right and not applied yet (-1: none): A applies it; a row other than these two or
+// closing the screen drops it (going between the two keeps it: a shape, then its size, then A). The rows show it, else what is in use.
+int g_pendingResolution = -1;
+int g_pendingShape = -1;
 
 std::vector<Row>& Rows();
 
@@ -63,7 +68,7 @@ int ShapeOf(int width, int height) {
     return aspect < 2.0 ? 0 : aspect < 3.0 ? 1 : 2;
 }
 int ResolutionIndex() {
-    if (g_savedResolution >= 0) return g_savedResolution;
+    if (g_pendingResolution >= 0) return g_pendingResolution;
     const int height = MutableConfig().renderHeight;
     int best = 0;
     for (int i = 1; height > 0 && i < 5; ++i) {
@@ -73,7 +78,7 @@ int ResolutionIndex() {
 }
 int ShapeIndex() {
     const Config& c = MutableConfig();
-    return g_savedShape >= 0 ? g_savedShape : ShapeOf(c.renderWidth, c.renderHeight);
+    return g_pendingShape >= 0 ? g_pendingShape : ShapeOf(c.renderWidth, c.renderHeight);
 }
 std::vector<std::string> ResolutionNames(int shape) {
     std::vector<std::string> names;
@@ -83,12 +88,32 @@ std::vector<std::string> ResolutionNames(int shape) {
     }
     return names;
 }
-void SaveResolution(int index, int shape) {
-    // (only saved: the frame buffers are made at the start)
-    Save("resolution", shape == 0 && index == 0 ? std::string("0x0")
-                                                : std::to_string(kWidths[shape][index]) + "x" + std::to_string(kHeights[index]));
-    g_savedResolution = index;
-    g_savedShape = shape;
+// The Resolution row's names for the shape shown.
+void RefreshResolutionNames() {
+    for (Row& row : Rows()) {
+        if (std::strcmp(row.name, "Resolution") == 0) row.values = ResolutionNames(ShapeIndex());
+    }
+}
+void DropPending() {
+    if (g_pendingResolution < 0 && g_pendingShape < 0) return;
+    g_pendingResolution = g_pendingShape = -1;
+    RefreshResolutionNames();
+}
+// A on Resolution or Screen shape: the size shown saved and switched to now.
+void ApplyScreen() {
+    const int index = ResolutionIndex(), shape = ShapeIndex();
+    g_pendingResolution = g_pendingShape = -1;
+    const bool ps3 = shape == 0 && index == 0;
+    const int width = ps3 ? 0 : kWidths[shape][index], height = ps3 ? 0 : kHeights[index];
+    Config& c = MutableConfig();
+    if (c.renderWidth != width || c.renderHeight != height) {
+        Save("resolution", ps3 ? std::string("0x0") : std::to_string(width) + "x" + std::to_string(height));
+        c.renderWidth = width;
+        c.renderHeight = height;
+        screen::Request(width, height);
+        DOTD_LOG("[spyro port] PC Settings: switching to %dx%d", ps3 ? 1280 : width, ps3 ? 720 : height);
+    }
+    RefreshResolutionNames();  // (after the config: the shape in use is the config's)
 }
 
 std::vector<Row> MakeRows() {
@@ -181,18 +206,17 @@ std::vector<Row> MakeRows() {
                         Save("msaa", std::to_string(got));
                         Save("fxaa", fxaa ? "1" : "0");
                     }});
-    rows.push_back({"Resolution", "The pixels the game is drawn at. Takes effect the next time the game starts.",
-                    ResolutionNames(ShapeIndex()), [] { return ResolutionIndex(); },
-                    [](int v) { SaveResolution(v, ShapeIndex()); }});
+    // Left / Right pick, A switches to it (Draw adds that to the help).
+    rows.push_back({"Resolution", "The pixels the game is drawn at.", ResolutionNames(ShapeIndex()),
+                    [] { return ResolutionIndex(); }, [](int v) { g_pendingResolution = v; }, [] { ApplyScreen(); }});
     // Ultrawide: the Resolution row's sizes made wider (its names follow).
-    rows.push_back({"Screen shape", "Ultrawide 21 by 9, super ultrawide 32 by 9. Takes effect the next time the game starts.",
-                    {"Standard", "Ultrawide", "Super ultrawide"}, [] { return ShapeIndex(); },
+    rows.push_back({"Screen shape", "Ultrawide 21 by 9, super ultrawide 32 by 9.", {"Standard", "Ultrawide", "Super ultrawide"},
+                    [] { return ShapeIndex(); },
                     [](int v) {
-                        SaveResolution(ResolutionIndex(), v);
-                        for (Row& row : Rows()) {
-                            if (std::strcmp(row.name, "Resolution") == 0) row.values = ResolutionNames(v);
-                        }
-                    }});
+                        g_pendingShape = v;
+                        RefreshResolutionNames();
+                    },
+                    [] { ApplyScreen(); }});
     rows.push_back({"FPS counter", "The frame rate in the top right corner.", {"Off", "On"},
                     [] { return MutableConfig().showFps ? 1 : 0; },
                     [](int v) {
@@ -282,14 +306,18 @@ bool FilterPad(int port, uint16_t words[24]) {
     }
     const int rowCount = static_cast<int>(Rows().size());
     if (fire && g_openedFrames > 1) {
-        if (dir == 1) g_row = (g_row + rowCount - 1) % rowCount;
-        if (dir == 2) g_row = (g_row + 1) % rowCount;
+        if (dir == 1 || dir == 2) {
+            g_row = (g_row + (dir == 1 ? rowCount - 1 : 1)) % rowCount;
+            if (!Rows()[g_row].apply) DropPending();
+        }
         if (dir == 3) Change(-1);
         if (dir == 4) Change(+1);
     }
     if (g_openedFrames > 1) {
-        if ((press2 & CELL_PAD_CTRL_CROSS) != 0) Change(+1);
+        // Cross / A applies the row's value where it has to be applied (Resolution, Screen shape); it no longer steps it.
+        if ((press2 & CELL_PAD_CTRL_CROSS) != 0 && Rows()[g_row].apply) Rows()[g_row].apply();
         if ((press2 & CELL_PAD_CTRL_CIRCLE) != 0 || (press1 & (CELL_PAD_CTRL_SELECT | CELL_PAD_CTRL_START)) != 0) {
+            DropPending();
             g_open = false;
             g_swallow1 = d1;
             g_swallow2 = d2;
@@ -486,16 +514,27 @@ void Draw(CManager2d* manager) {
     if (std::strcmp(rows[g_row].name, "Button prompts") == 0 && rows[g_row].get() == 1) {
         help += std::string(" Pictures from the ") + buttons::XboxSource() + ".";
     }
-    if (std::strcmp(rows[g_row].name, "Resolution") == 0) {
+    const bool applies = static_cast<bool>(rows[g_row].apply);
+    if (applies) {
         const Config& c = MutableConfig();
-        help += " In use now " + (c.renderWidth == 0 ? std::string("1280x720") : std::to_string(c.renderWidth) + "x" + std::to_string(c.renderHeight)) + ".";
+        help += std::string(" Press ") + (c.buttonPrompts == 1 ? "A" : "Cross") + " to switch to the one shown. In use now " +
+                (c.renderWidth == 0 ? std::string("1280x720") : std::to_string(c.renderWidth) + "x" + std::to_string(c.renderHeight)) + ".";
     }
     DrawText(font, help, aspect / 2, panelY + 0.095f, 0.03f, grey, 1);
     float x = panelX + 0.06f;
     const float by = panelY + 0.03f, bh = 0.04f;
-    float w = DrawButton(kButtonCross, x, by - bh * 0.2f, bh * 1.3f);
-    x += (w > 0 ? w + 0.01f : DrawText(font, "Cross", x, by, bh, gold) + 0.01f);
+    // Left / Right change the row (two arrow heads: the fonts have no < >), A applies on Resolution and Screen shape.
+    const float s = bh * 0.32f, cy = by + bh * 0.36f;
+    FillTriangle(x + s * 0.6f, cy, -1.0f, s, gold);
+    FillTriangle(x + s * 2.6f, cy, 1.0f, s, gold);
+    x += s * 3.6f + 0.012f;
     x += DrawText(font, "Change", x, by, bh, white) + 0.05f;
+    float w = 0.0f;
+    if (applies) {
+        w = DrawButton(kButtonCross, x, by - bh * 0.2f, bh * 1.3f);
+        x += (w > 0 ? w + 0.01f : DrawText(font, "Cross", x, by, bh, gold) + 0.01f);
+        x += DrawText(font, "Apply", x, by, bh, white) + 0.05f;
+    }
     w = DrawButton(kButtonCircle, x, by - bh * 0.2f, bh * 1.3f);
     x += (w > 0 ? w + 0.01f : DrawText(font, "Circle", x, by, bh, gold) + 0.01f);
     DrawText(font, "Back", x, by, bh, white);

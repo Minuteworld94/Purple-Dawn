@@ -12,7 +12,7 @@ pad_rumble = 1
 # The pixels the game is rendered at (default 1280x720, the PS3's). 16:9 sizes keep the game's own 1280x720
 # view (only sharper); other aspects widen or narrow the view as the original engine does. Command line:
 # --resolution WxH. Ultrawide: 2560x1080, 3440x1440 or 5120x2160 (21:9); 3840x1080, 5120x1440 or 7680x2160 (32:9).
-# PC Settings' Screen shape row writes these.
+# PC Settings' Resolution and Screen shape rows write these (Cross / A switches at once).
 # resolution = 1920x1080
 # The window's size; without it the window takes the resolution's size (fitted to the screen).
 # Command line: --window WxH.

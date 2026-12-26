@@ -35,6 +35,11 @@ uint64_t LastPaceWaitUs();
 void GetDrawableSize(int* width, int* height);
 // The window's size while the game runs (the web page: the canvas's pixels, which the page then scales).
 void SetWindowSize(int width, int height);
+// [spyro port] A new resolution while the game runs (spyro_port/screen_switch.h): a window takes the picture's size as at
+// the start (at most 90 % of its display's usable area, the aspect kept) and is centred on its display; a maximised one
+// stays. Exclusive full screen takes the resolution's display mode again (the config's render size); borderless full
+// screen stays (the present letterboxes). Native builds only.
+void FitWindowToPicture(int width, int height);
 void SetWindowTitle(const char* title);
 void* GetGLProcAddress(const char* name);
 

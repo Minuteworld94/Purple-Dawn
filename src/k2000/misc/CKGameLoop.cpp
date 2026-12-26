@@ -122,6 +122,7 @@
 #include "k2000/system/CTimeManager.h"
 #include "platform/audio/rwa.h"
 #include "spyro_port/level_ahead.h"  // [spyro port]
+#include "spyro_port/screen_switch.h"  // [spyro port]
 
 // Globals of this unit (0x00c50efc..), and the two in .data at 0x00c29608.
 uint8_t g_engineBusy = 0;     // 0x00c50efc (stored as a word)
@@ -584,6 +585,7 @@ uint8_t CKGameLoop::IsActiveModeWithGmVfC0() const {
 
 // 0x00021848 GameLoop (ported from the assembly).
 uint32_t CKGameLoop::RunFrame() {
+    spyro_port::screen::ApplyPending();  // [spyro port] PLATFORM: a resolution / screen shape applied in PC Settings
     JobQueue* jobQueue = g_pEngine->m_jobQueue;
     IKTime* frameClock = m_timeManager->m_pTime;
     jobQueue->ProcessCallbacks();

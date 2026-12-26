@@ -1235,8 +1235,8 @@ void SetDrawExperiment(int bits) {
 
 namespace {
 // The internal target and every screen-sized target with width x height pixels (at the shift's fraction) from now on.
-void ResizePixels(int width, int height) {
-    if (width == g_width && height == g_height) return;
+void ResizePixels(int width, int height, bool force = false) {
+    if (!force && width == g_width && height == g_height) return;  // [spyro port] force: SetScreenSize
     g_width = width;
     g_height = height;
     // The storage of the internal target, its depth buffer and every screen-sized target made again at the new size
@@ -1305,6 +1305,29 @@ bool SetPixelSize(int width, int height) {
     ScaledPixels(g_scale, &scaledW, &scaledH);
     ResizePixels(scaledW, scaledH);
     DOTD_LOG("gfx: %dx%d pixels (the game's frame buffer %dx%d)", scaledW, scaledH, g_baseWidth, g_baseHeight);
+    return true;
+}
+
+// [spyro port] (device.h) The targets the game asked for at the old size keep their screen shift until the game destroys
+// them (they follow the new pixels meanwhile); the ones it makes at the new size are screen-sized again (ScreenShiftOf).
+bool SetScreenSize(const ScreenSize& size) {
+    if (!g_ready) return false;
+    if (size.gameWidth == g_baseWidth && size.gameHeight == g_baseHeight) return SetPixelSize(size.pixelWidth, size.pixelHeight);
+    int w = size.pixelWidth, h = size.pixelHeight;
+    FitPixelsToLimit(&w, &h);
+    const int oldWidth = g_baseWidth, oldHeight = g_baseHeight;
+    g_baseWidth = size.gameWidth;
+    g_baseHeight = size.gameHeight;
+    g_pixelBaseWidth = w;
+    g_pixelBaseHeight = h;
+    g_screen = size;
+    g_screen.pixelWidth = w;
+    g_screen.pixelHeight = h;
+    int scaledW = 0, scaledH = 0;
+    ScaledPixels(g_scale, &scaledW, &scaledH);
+    ResizePixels(scaledW, scaledH, true);
+    DOTD_LOG("gfx: %dx%d pixels, the game's frame buffer %dx%d (was %dx%d)", scaledW, scaledH, g_baseWidth, g_baseHeight,
+             oldWidth, oldHeight);
     return true;
 }
 

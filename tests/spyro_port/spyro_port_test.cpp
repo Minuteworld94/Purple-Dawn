@@ -3,11 +3,14 @@
 //   1. Boot, START, New game -> Story -> Single player (as newgame_test), the opening video skipped.
 //   2. The first fight's tutorial pages (the world frozen): Xbox 360 and PS3 button pictures, bloom and motion blur
 //      on / off, the button glyph sheets.
-//   3. The fight: R3 locks the camera onto the nearest enemy (marker shown), R3 again lets go.
-//   4. The pause menu -> Options: the "PC Settings" hint, SELECT opens the screen, Right changes the button prompts,
-//      Screen shape saves the wider resolution (and back), Circle closes it and the game's Options screen stays.
+//   3. The fight: R3 locks the camera onto the nearest enemy (marker shown), R3 again lets go; the screen switched to
+//      another shape and back while the game runs (spyro_port/screen_switch.h).
+//   4. The pause menu -> Options: the "PC Settings" hint, SELECT opens the screen, Right changes the button prompts
+//      (Cross does not), Screen shape: Right picks the next shape and Cross switches to it at once, through all three
+//      and back; Resolution likewise (the pixels only); Circle closes it and the game's Options screen stays.
 // The game is drawn at the dotd.ini's resolution (resolution = 2560x1080: the ultrawide pictures).
 // Prints "spyro_port: FAIL ..." per failed check; exit 1 on failures, 77 without the game.
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +26,7 @@
 #include "Renderware/rwcore/RwCamera.h"
 #include "Renderware/rwcore/RwMatrix.h"
 #include "k2000/cameras/CameraContext.h"
+#include "k2000/graphical/ui/CManager2d.h"
 #include "k2000/misc/CKGameLoop.h"
 #include "k2000/misc/CoreSingletons.h"
 #include "k2000/misc/Engine.h"
@@ -35,6 +39,7 @@
 #include "spyro_port/button_prompts.h"
 #include "spyro_port/lockon.h"
 #include "spyro_port/pc_settings.h"
+#include "spyro_port/screen_switch.h"
 
 namespace {
 uint16_t g_d1 = 0, g_d2 = 0;
@@ -104,6 +109,45 @@ std::string RowValue(const char* name) {
     if (at == std::string::npos) return std::string();
     const size_t end = text.find('\n', at);
     return text.substr(at + key.size(), end - at - key.size());
+}
+
+// The dotd.ini's resolution as width and height (none: 0 x 0, the PS3's 1280x720).
+void IniSize(int* width, int* height) {
+    *width = *height = 0;
+    std::sscanf(IniResolution().c_str(), "%dx%d", width, height);
+}
+
+// The picture's sizes now: the device's game size and pixels, the camera context's colour raster and aspect (3D), the
+// 2D screen's aspect.
+struct Sizes {
+    int gameW, gameH, pixelW, pixelH, rasterW, rasterH;
+    float metric, aspect2d;
+};
+Sizes Now() {
+    Sizes s = {dotd::gfx::InternalWidth(), dotd::gfx::InternalHeight(), dotd::gfx::PixelWidth(), dotd::gfx::PixelHeight(),
+               0, 0, 0.0f, g_pEngine->m_manager2d->m_fAspect};
+    const CameraContext* context = Engine_GetCameraContext();
+    if (context != nullptr && context->m_pFinalColorRaster != nullptr) {
+        s.rasterW = context->m_pFinalColorRaster->width;
+        s.rasterH = context->m_pFinalColorRaster->height;
+        s.metric = context->m_fMetricWidth;
+    }
+    return s;
+}
+void PrintSizes(const char* when, const Sizes& s) {
+    std::printf("spyro_port_test: %s: game %dx%d, pixels %dx%d, camera raster %dx%d, 3D aspect %.3f, 2D aspect %.3f\n",
+                when, s.gameW, s.gameH, s.pixelW, s.pixelH, s.rasterW, s.rasterH, s.metric, s.aspect2d);
+}
+// The whole game at `want`'s size: the device, the camera context's rasters, the 3D and the 2D aspects.
+bool Matches(const Sizes& s, const dotd::gfx::ScreenSize& want) {
+    const float aspect = static_cast<float>(want.gameWidth) / static_cast<float>(want.gameHeight);
+    return s.gameW == want.gameWidth && s.gameH == want.gameHeight && s.pixelW == want.pixelWidth &&
+           s.pixelH == want.pixelHeight && s.rasterW == want.gameWidth && s.rasterH == want.gameHeight &&
+           std::fabs(s.metric - aspect) < 0.002f && std::fabs(s.aspect2d - aspect) < 0.002f;
+}
+// Steps until the 2D screen took the new aspect too (it follows at its next render), at most 10 frames.
+void SettleScreen(const dotd::gfx::ScreenSize& want) {
+    for (int i = 0; i < 10 && !Matches(Now(), want); ++i) Step();
 }
 
 // Where the lock-on marker's point is in the picture: 0..1 across and down (spyro_port.cpp's projection); false when
@@ -246,6 +290,33 @@ int main() {
     Press(CELL_PAD_CTRL_R3, 0, 45);
     Check(spyro_port::lockon::Target() == nullptr, "R3 again let go");
     Shot("09_fight_unlocked");
+    // The screen switched to another shape while the fight runs, then back (as A in PC Settings does, without the menu).
+    {
+        const dotd::gfx::ScreenSize start = dotd::gfx::ScreenSizeFor(config.renderWidth, config.renderHeight);
+        const bool wide = start.gameWidth != 1280;
+        const int otherW = wide ? 1920 : 2560, otherH = 1080;
+        const dotd::gfx::ScreenSize other = dotd::gfx::ScreenSizeFor(otherW, otherH);
+        PrintSizes("before the live switch", Now());
+        Check(Matches(Now(), start), "the game is drawn at the dotd.ini's size");
+        spyro_port::screen::Request(otherW, otherH);
+        const auto t0 = std::chrono::steady_clock::now();
+        Step();
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        SettleScreen(other);
+        PrintSizes("after the live switch", Now());
+        std::printf("spyro_port_test: the switch's frame took %.1f ms\n", ms);
+        Check(Matches(Now(), other), wide ? "the fight switched to 16:9 at once" : "the fight switched to 21:9 at once");
+        Shot("09b_fight_live_other_shape");
+        Steps(30);
+        Shot("09c_fight_live_other_shape_later");
+        spyro_port::screen::Request(config.renderWidth, config.renderHeight);
+        Step();
+        SettleScreen(start);
+        PrintSizes("switched back", Now());
+        Check(Matches(Now(), start), "and back to the dotd.ini's size");
+        Steps(10);
+        Shot("09d_fight_switched_back");
+    }
     // Draw distance: the debug camera above the hero, looking two ways, Original then Max (the same frame twice).
     {
         const float* hero = M()->GetFocusedHeroNodePosition();
@@ -288,28 +359,72 @@ int main() {
     Shot("12_pc_settings_ps3");
     Press(CELL_PAD_CTRL_RIGHT, 0, 20);
     Check(config.buttonPrompts == 1, "Right again switched back to Xbox 360");
+    Press(0, CELL_PAD_CTRL_CROSS, 20);
+    Check(config.buttonPrompts == 1 && spyro_port::settings::IsOpen(), "Cross on Button prompts left it as it was");
     Press(CELL_PAD_CTRL_DOWN, 0, 10);
     Press(CELL_PAD_CTRL_DOWN, 0, 10);
     Press(CELL_PAD_CTRL_DOWN, 0, 10);
     std::printf("%s", spyro_port::settings::DescribeForTest());
     Shot("13_pc_settings_row4");
-    // Screen shape (Up past the top: the last rows): the next shape saves the Resolution row's size made wider, its
-    // names follow; Left puts the first shape back.
+    // Screen shape (Up past the top: the last rows): Right picks the next shape (the Resolution row's names follow,
+    // nothing switches yet), Cross switches the game to it at once and saves it; three times round to the first shape.
     for (int k = 0; k < 5; ++k) Press(CELL_PAD_CTRL_UP, 0, 10);
     std::printf("%s", spyro_port::settings::DescribeForTest());
     const std::string shape0 = RowValue("Screen shape"), resolution0 = RowValue("Resolution");
+    int iniW0 = 0, iniH0 = 0;
+    IniSize(&iniW0, &iniH0);
+    const dotd::gfx::ScreenSize start = dotd::gfx::ScreenSizeFor(iniW0, iniH0);
     Check(std::string(spyro_port::settings::DescribeForTest()).find("> Screen shape") != std::string::npos,
           "Up five times from Draw distance picks Screen shape");
-    Press(CELL_PAD_CTRL_RIGHT, 0, 20);
+    const char* shapeShots[3] = {"13b_pc_settings_shape_next", "13c_pc_settings_shape_next", "13d_pc_settings_shape_first"};
+    for (int k = 0; k < 3; ++k) {
+        const std::string shapeBefore = RowValue("Screen shape"), resolutionBefore = RowValue("Resolution");
+        const std::string iniBefore = IniResolution();
+        const Sizes before = Now();
+        Press(CELL_PAD_CTRL_RIGHT, 0, 20);
+        const std::string shape = RowValue("Screen shape"), resolution = RowValue("Resolution");
+        std::printf("spyro_port_test: Right: Screen shape %s -> %s, Resolution %s -> %s\n", shapeBefore.c_str(),
+                    shape.c_str(), resolutionBefore.c_str(), resolution.c_str());
+        Check(shape != shapeBefore && !shape.empty() && resolution != resolutionBefore,
+              "Right on Screen shape picked the next shape, the Resolution row shows its sizes");
+        const Sizes picked = Now();
+        Check(IniResolution() == iniBefore && picked.gameW == before.gameW && picked.pixelW == before.pixelW,
+              "nothing switched before Cross");
+        Press(0, CELL_PAD_CTRL_CROSS, 0);
+        int w = 0, h = 0;
+        IniSize(&w, &h);
+        const dotd::gfx::ScreenSize want = dotd::gfx::ScreenSizeFor(w, h);
+        SettleScreen(want);
+        PrintSizes(("Cross on " + shape + " " + resolution + ", dotd.ini " + IniResolution()).c_str(), Now());
+        Check(IniResolution() == (resolution == "1280x720 PS3" ? std::string("0x0") : resolution),
+              "Cross saved the size shown to dotd.ini");
+        Check(Matches(Now(), want), "Cross switched the whole game to it at once");
+        Steps(20);
+        Shot(shapeShots[k]);
+    }
     std::printf("%s", spyro_port::settings::DescribeForTest());
-    const std::string shape1 = RowValue("Screen shape"), resolution1 = RowValue("Resolution");
-    std::printf("spyro_port_test: Screen shape %s -> %s, Resolution %s -> %s, dotd.ini resolution = %s\n",
-                shape0.c_str(), shape1.c_str(), resolution0.c_str(), resolution1.c_str(), IniResolution().c_str());
-    Check(shape1 != shape0 && !shape1.empty(), "Right on Screen shape changed it");
-    Check(resolution1 != resolution0 && IniResolution() == resolution1, "the wider resolution was saved to dotd.ini");
-    Shot("13b_pc_settings_shape");
-    Press(CELL_PAD_CTRL_LEFT, 0, 20);
-    Check(RowValue("Screen shape") == shape0 && RowValue("Resolution") == resolution0, "Left put the shape back");
+    Check(RowValue("Screen shape") == shape0 && RowValue("Resolution") == resolution0 && Matches(Now(), start),
+          "three times round put the first shape back");
+    // Resolution (the same shape: mostly only the pixels change): Up, Right, Cross; then Left, Cross back.
+    Press(CELL_PAD_CTRL_UP, 0, 10);
+    Check(std::string(spyro_port::settings::DescribeForTest()).find("> Resolution") != std::string::npos,
+          "Up from Screen shape picks Resolution");
+    Press(CELL_PAD_CTRL_RIGHT, 0, 10);
+    Press(0, CELL_PAD_CTRL_CROSS, 20);
+    {
+        int w = 0, h = 0;
+        IniSize(&w, &h);
+        const Sizes now = Now();
+        PrintSizes(("Cross on Resolution " + RowValue("Resolution")).c_str(), now);
+        // (16:9 keeps the game's 1280x720; the 21:9 sizes are not all quite the same shape, 2560x1080 and 3440x1440)
+        Check(now.pixelH == h && now.pixelH != start.pixelHeight && Matches(now, dotd::gfx::ScreenSizeFor(w, h)),
+              "Cross on Resolution switched to it at once");
+        Shot("13e_pc_settings_resolution");
+    }
+    Press(CELL_PAD_CTRL_LEFT, 0, 10);
+    Press(0, CELL_PAD_CTRL_CROSS, 20);
+    PrintSizes("Left, Cross", Now());
+    Check(Matches(Now(), start) && RowValue("Resolution") == resolution0, "Left and Cross put the first resolution back");
     std::printf("spyro_port_test: back to %s, %s, dotd.ini resolution = %s\n", RowValue("Screen shape").c_str(),
                 RowValue("Resolution").c_str(), IniResolution().c_str());
     // Circle held over several frames: the screen closes, the game's Options screen stays.

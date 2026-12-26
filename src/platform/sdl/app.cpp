@@ -717,6 +717,36 @@ void SetWindowSize(int width, int height) {
     }
 }
 
+// [spyro port] (app.h)
+void FitWindowToPicture(int width, int height) {
+#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
+    if (g_window == nullptr || width <= 0 || height <= 0) return;
+    if (IsFullscreen()) {
+        if (g_exclusiveFullscreen) ApplyFullscreenKind();  // (ExclusiveMode: the config's render size)
+        return;
+    }
+    if ((SDL_GetWindowFlags(g_window) & SDL_WINDOW_MAXIMIZED) != 0) return;
+    int w = width, h = height;
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(g_window);
+    SDL_Rect usable;
+    if (display != 0 && SDL_GetDisplayUsableBounds(display, &usable) && usable.w > 0 && usable.h > 0) {
+        const double fit = std::min({1.0, 0.9 * usable.w / w, 0.9 * usable.h / h});
+        if (fit < 1.0) {
+            w = std::max(1, static_cast<int>(w * fit));
+            h = std::max(1, static_cast<int>(h * fit));
+        }
+    }
+    SetWindowSize(w, h);
+    if (display != 0) {
+        SDL_SetWindowPosition(g_window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+    }
+    DOTD_LOG("sdl: window %dx%d for a %dx%d picture", w, h, width, height);
+#else
+    (void)width;
+    (void)height;
+#endif
+}
+
 // The FPS counter is appended to `title` at the next refresh.
 void SetWindowTitle(const char* title) {
     g_baseTitle = title;
