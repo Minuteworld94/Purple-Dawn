@@ -29,10 +29,17 @@ does it, and changes are saved to `dotd.ini`. I will be looking into porting the
 | **Draw distance** | Original, or Max: far objects, grass and props stay visible instead of fading out | Original |
 | **Bloom** | The glow around bright things, on or off | On |
 | **Motion blur** | On or off | On |
+| **Screen shape** | Standard (16:9), Ultrawide (21:9) or Super ultrawide (32:9). The 3D view gets wider and the health bars and menus move out to the screen's edges; videos and the main menu's background stay 16:9 with black bars at the sides. It sets the resolution to the wide size (for example 2560x1080 or 3440x1440) and takes effect the next time the game starts. On a 16:9 screen the picture shows with black bars above and below. Online co-op stays 16:9 | Standard |
 | **Display** | Full screen or window, resolution, VSync, frame rate, anti-aliasing, FPS counter | |
 
 From the decompilation: any resolution, MSAA / FXAA, unlocked frame rate, gamepads with no setup, keyboard controls,
 and two-player co-op.
+
+**Smooth 60 fps:** Purple Dawn also removes the small hitches. Music is read in the background instead of all at once,
+a level's textures and models are prepared while its loading screen is still up (about a quarter of a second more of
+it), and the shader preparation at start-up is spread over many frames. On the test PC (RTX 3080, Ryzen 9 7900X, 4K,
+MSAA 2x) no frame of play went over 16.7 ms in the first area and ten more levels. The first start after installing or
+after a graphics driver update builds the shaders from scratch: about 15 seconds at the main menu with some slow frames.
 
 <!-- TEMPLATE: add more screenshots or a short video here. -->
 

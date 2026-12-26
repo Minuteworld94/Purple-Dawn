@@ -3,9 +3,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <mutex>
+#include <unordered_set>
 #include <utility>
 #if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
-#include <mutex>
 #include <set>
 #endif
 
@@ -152,8 +153,18 @@ std::set<RasterTexture*> g_all;
 }  // namespace
 #endif
 
+namespace {
+// [spyro port] The textures created since BeginFreshTextures (MakeFreshTexturesAhead); the loader thread makes textures too.
+std::mutex g_freshMutex;
+std::unordered_set<RasterTexture*> g_fresh;
+}  // namespace
+
 RasterTexture* GenRasterTexture() {
     RasterTexture* texture = new RasterTexture();
+    {
+        std::lock_guard<std::mutex> lock(g_freshMutex);  // [spyro port]
+        g_fresh.insert(texture);
+    }
 #if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
     std::lock_guard<std::mutex> lock(g_allMutex);
     g_all.insert(texture);
@@ -163,6 +174,10 @@ RasterTexture* GenRasterTexture() {
 
 void DeleteRasterTexture(RasterTexture* texture) {
     if (texture == nullptr) return;
+    {
+        std::lock_guard<std::mutex> lock(g_freshMutex);  // [spyro port]
+        g_fresh.erase(texture);
+    }
 #if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
     {
         std::lock_guard<std::mutex> lock(g_allMutex);
@@ -325,6 +340,24 @@ int MakeRasterTexturesAhead() {
 #else
     return 0;
 #endif
+}
+
+void BeginFreshTextures() {
+    std::lock_guard<std::mutex> lock(g_freshMutex);
+    g_fresh.clear();
+}
+
+bool MakeFreshTexturesAhead(std::chrono::steady_clock::time_point deadline, int* made) {
+    if (!IsReady()) return true;
+    std::lock_guard<std::mutex> lock(g_freshMutex);
+    for (auto it = g_fresh.begin(); it != g_fresh.end();) {
+        RasterTexture* texture = *it;
+        it = g_fresh.erase(it);
+        if (texture->deviceTried || (!texture->referenced && texture->levels.empty())) continue;  // (made, or no data)
+        if (RasterTextureDevice(texture) != 0 && made != nullptr) ++*made;
+        if (std::chrono::steady_clock::now() >= deadline) return g_fresh.empty();
+    }
+    return true;
 }
 
 uint32_t RasterTextureDevice(RasterTexture* texture) {

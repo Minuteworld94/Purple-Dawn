@@ -5,12 +5,14 @@
 //      on / off, the button glyph sheets.
 //   3. The fight: R3 locks the camera onto the nearest enemy (marker shown), R3 again lets go.
 //   4. The pause menu -> Options: the "PC Settings" hint, SELECT opens the screen, Right changes the button prompts,
-//      Circle closes it and the game's Options screen stays.
+//      Screen shape saves the wider resolution (and back), Circle closes it and the game's Options screen stays.
+// The game is drawn at the dotd.ini's resolution (resolution = 2560x1080: the ultrawide pictures).
 // Prints "spyro_port: FAIL ..." per failed check; exit 1 on failures, 77 without the game.
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <string>
 
 #include "Spyro2008/hooks/CKHkS08Enemy.h"
@@ -19,6 +21,7 @@
 #include "Spyro2008/logic/CKS08GameManager.h"
 #include "../c15/boot_helper.h"
 #include "Renderware/rwcore/RwCamera.h"
+#include "Renderware/rwcore/RwMatrix.h"
 #include "k2000/cameras/CameraContext.h"
 #include "k2000/misc/CKGameLoop.h"
 #include "k2000/misc/CoreSingletons.h"
@@ -84,6 +87,41 @@ void Check(bool ok, const char* what) {
     std::printf("spyro_port: %s %s\n", ok ? "ok  " : "FAIL", what);
     if (!ok) ++g_failures;
 }
+// The dotd.ini's resolution line's value ("" when none).
+std::string IniResolution() {
+    std::ifstream in(dotd::platform::ConfigIniPath());
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.rfind("resolution = ", 0) == 0) return line.substr(13);
+    }
+    return std::string();
+}
+// The value a PC Settings row shows ("" when no such row).
+std::string RowValue(const char* name) {
+    const std::string text = spyro_port::settings::DescribeForTest();
+    const std::string key = std::string(name) + ": ";
+    const size_t at = text.find(key);
+    if (at == std::string::npos) return std::string();
+    const size_t end = text.find('\n', at);
+    return text.substr(at + key.size(), end - at - key.size());
+}
+
+// Where the lock-on marker's point is in the picture: 0..1 across and down (spyro_port.cpp's projection); false when
+// there is no marker or it is behind the camera.
+bool MarkerOnScreen(float* sx, float* sy) {
+    float world[3];
+    if (!spyro_port::lockon::MarkerPoint(world)) return false;
+    const CameraContext* context = Engine_GetCameraContext();
+    if (context == nullptr || context->m_pMainCamera == nullptr) return false;
+    const RwV3d point = {world[0], world[1], world[2]};
+    RwV3d view;
+    RwV3dTransformPoints(&view, &point, 1, &context->m_pMainCamera->viewMatrix);
+    if (!(view.z > 0.5f)) return false;
+    *sx = view.x / view.z;
+    *sy = view.y / view.z;
+    return true;
+}
+
 void SetPrompts(int which) {
     dotd::platform::MutableConfig().buttonPrompts = which;
     spyro_port::buttons::Apply();
@@ -119,7 +157,11 @@ int main() {
     config.vsync = false;
     config.frameRate = 0;
     std::printf("spyro_port_test: dotd.ini %s\n", dotd::platform::ConfigIniPath().c_str());
-    dotd::gfx::ScreenSize screen;
+    // The dotd.ini's resolution, as the game starts (main.cpp): another shape than 16:9 widens the view.
+    const dotd::gfx::ScreenSize screen = dotd::gfx::ScreenSizeFor(config.renderWidth, config.renderHeight);
+    dotd::gfx::ConfigureScreen(screen);
+    std::printf("%s: rendering %dx%d pixels, the game's frame buffer %dx%d\n", "spyro_port_test", screen.pixelWidth,
+                screen.pixelHeight, screen.gameWidth, screen.gameHeight);
     if (!(dotd::platform::sdl::Init(config) && dotd::gfx::Init(screen.gameWidth, screen.gameHeight))) {
         std::printf("spyro_port_test: no OpenGL 3.3 device\n");
         return 77;
@@ -130,6 +172,7 @@ int main() {
     config.lockOnCamera = true;
     config.bloom = true;
     config.motionBlur = true;
+    config.showFps = true;
     spyro_port::buttons::Apply();
     // 1. To the main menu, then the new game (newgame_test's path), the video skipped.
     for (int i = 0; i < 3000 && M()->m_gameState.m_ui8Current != 5; ++i) Step();
@@ -189,8 +232,16 @@ int main() {
     Shot("06_fight_no_lock");
     Press(CELL_PAD_CTRL_R3, 0, 45);
     Check(spyro_port::lockon::Target() != nullptr, "R3 locked onto an enemy");
+    float sx = -1, sy = -1;
+    bool marker = MarkerOnScreen(&sx, &sy);
+    std::printf("spyro_port_test: 45 frames after R3 the marker is %s at %.2f, %.2f of the picture\n",
+                marker ? "drawn" : "not drawn", sx, sy);
     Shot("07_fight_locked");
     Steps(45);
+    marker = MarkerOnScreen(&sx, &sy);
+    std::printf("spyro_port_test: 90 frames after R3 the marker is %s at %.2f, %.2f of the picture\n",
+                marker ? "drawn" : "not drawn", sx, sy);
+    Check(marker && sx > 0.0f && sx < 1.0f && sy > 0.0f && sy < 1.0f, "the locked enemy is in the picture 90 frames on");
     Shot("08_fight_locked_later");
     Press(CELL_PAD_CTRL_R3, 0, 45);
     Check(spyro_port::lockon::Target() == nullptr, "R3 again let go");
@@ -242,6 +293,25 @@ int main() {
     Press(CELL_PAD_CTRL_DOWN, 0, 10);
     std::printf("%s", spyro_port::settings::DescribeForTest());
     Shot("13_pc_settings_row4");
+    // Screen shape (Up past the top: the last rows): the next shape saves the Resolution row's size made wider, its
+    // names follow; Left puts the first shape back.
+    for (int k = 0; k < 5; ++k) Press(CELL_PAD_CTRL_UP, 0, 10);
+    std::printf("%s", spyro_port::settings::DescribeForTest());
+    const std::string shape0 = RowValue("Screen shape"), resolution0 = RowValue("Resolution");
+    Check(std::string(spyro_port::settings::DescribeForTest()).find("> Screen shape") != std::string::npos,
+          "Up five times from Draw distance picks Screen shape");
+    Press(CELL_PAD_CTRL_RIGHT, 0, 20);
+    std::printf("%s", spyro_port::settings::DescribeForTest());
+    const std::string shape1 = RowValue("Screen shape"), resolution1 = RowValue("Resolution");
+    std::printf("spyro_port_test: Screen shape %s -> %s, Resolution %s -> %s, dotd.ini resolution = %s\n",
+                shape0.c_str(), shape1.c_str(), resolution0.c_str(), resolution1.c_str(), IniResolution().c_str());
+    Check(shape1 != shape0 && !shape1.empty(), "Right on Screen shape changed it");
+    Check(resolution1 != resolution0 && IniResolution() == resolution1, "the wider resolution was saved to dotd.ini");
+    Shot("13b_pc_settings_shape");
+    Press(CELL_PAD_CTRL_LEFT, 0, 20);
+    Check(RowValue("Screen shape") == shape0 && RowValue("Resolution") == resolution0, "Left put the shape back");
+    std::printf("spyro_port_test: back to %s, %s, dotd.ini resolution = %s\n", RowValue("Screen shape").c_str(),
+                RowValue("Resolution").c_str(), IniResolution().c_str());
     // Circle held over several frames: the screen closes, the game's Options screen stays.
     g_d2 = CELL_PAD_CTRL_CIRCLE;
     Steps(10);

@@ -115,6 +115,7 @@ RpGeometry* RpGeometryCreate(RwInt32 numVerts, RwInt32 numTriangles, RwUInt32 fo
     geometry->morphTarget = target;
     geometry->numMorphTargets = 1;
     RpSkinGeometryConstructor(geometry);  // _rwPluginRegistryInitObject
+    RpAtomicPSGL_NoteGeometry(geometry, true);  // [spyro port] (spyro_port/level_ahead.h)
     return geometry;
 }
 
@@ -183,6 +184,7 @@ RwBool RpGeometryDestroy(RpGeometry* geometry) {
         delete geometry->device;
     }
     RpSkinGeometryDestructor(geometry);  // 0x00773d38, the skin plugin's geometry destructor
+    RpAtomicPSGL_NoteGeometry(geometry, false);  // [spyro port] (spyro_port/level_ahead.h)
     RwFree(geometry);
     return 1;
 }

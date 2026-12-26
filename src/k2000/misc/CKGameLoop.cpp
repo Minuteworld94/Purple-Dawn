@@ -121,6 +121,7 @@
 #include "k2000/system/IKTime.h"
 #include "k2000/system/CTimeManager.h"
 #include "platform/audio/rwa.h"
+#include "spyro_port/level_ahead.h"  // [spyro port]
 
 // Globals of this unit (0x00c50efc..), and the two in .data at 0x00c29608.
 uint8_t g_engineBusy = 0;     // 0x00c50efc (stored as a word)
@@ -143,6 +144,7 @@ int32_t s_levelExitStep = 0;       // 0x00c50f10 mode 9: 0 the level stopping, 1
 int32_t s_mode6Step = 0;           // 0x00c50f04 mode 6: 0 streaming the sector, 1 waiting to settle
 constexpr float kLoadingMessageDelay = 10.0f;  // TOC 0xc0dd50 (0x41200000)
 uint8_t s_mode1FromBoot = 1;       // 0x00c2960c (Mode1_Init enter)
+bool s_levelAheadPending = false;  // [spyro port] mode 1 makes the level's textures and meshes (spyro_port/level_ahead.h)
 void* s_scratchBuffer16k = nullptr;  // 0x00c50d30 (InitializeCKGameLoopSubsystems)
 
 constexpr float kJobMessageAlpha = 1.0f;  // TOC 0xc0dd5c
@@ -745,6 +747,8 @@ uint8_t CKGameLoop::Mode1_Init(IKTime* /*frameClock*/, int32_t phase, uint8_t ot
     if (phase == kPhaseEnter) {
         s_mode1FromBoot = otherMode == kModeBoot ? 1 : 0;
         m_gameManager->UnloadCurrentLevel();
+        spyro_port::ahead::BeginLevel();  // [spyro port]
+        s_levelAheadPending = false;
         PlayLevelLoadingVideo(s_mode1FromBoot);  // 0x0001ea38 (inlined)
         g_mode1Step = 0;
         return kModeInit;
@@ -799,11 +803,17 @@ uint8_t CKGameLoop::Mode1_Init(IKTime* /*frameClock*/, int32_t phase, uint8_t ot
         }
     }
 
-    if (m_locRequest.m_posted == 0) {
+    if (m_locRequest.m_posted == 0 && !s_levelAheadPending) {
         m_locRequest.Post(LocLoadRequest::kLevel);
     } else {
-        if (m_inhibitJobMessage != 0 || m_locRequest.CheckDone() == 0) return kModeInit;
-        m_gameManager->ReloadLocalizedData();
+        if (!s_levelAheadPending) {
+            if (m_inhibitJobMessage != 0 || m_locRequest.CheckDone() == 0) return kModeInit;
+            m_gameManager->ReloadLocalizedData();
+        }
+        // [spyro port] PLATFORM (perf, not in the original): the level's textures and meshes made before its first frame,
+        // a slice per loading frame (spyro_port/level_ahead.h); the loading video plays on meanwhile.
+        s_levelAheadPending = !spyro_port::ahead::Step();
+        if (s_levelAheadPending) return kModeInit;
         // PLATFORM (perf, not in the original): the level is in and its loading video still up: the shader programs
         // it used in earlier runs are built here instead of at their first draw (CShaderManagerPSGL.h).
         ShaderManagerPSGL_PrewarmLevelPrograms(static_cast<CDefaultGameManager*>(m_gameManager)->m_currentLevel);

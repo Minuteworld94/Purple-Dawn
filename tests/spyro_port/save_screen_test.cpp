@@ -320,7 +320,11 @@ int main() {
     config.hiddenWindow = true;
     config.vsync = false;
     config.frameRate = 0;
-    dotd::gfx::ScreenSize screen;
+    // The dotd.ini's resolution, as the game starts (main.cpp): another shape than 16:9 widens the view.
+    const dotd::gfx::ScreenSize screen = dotd::gfx::ScreenSizeFor(config.renderWidth, config.renderHeight);
+    dotd::gfx::ConfigureScreen(screen);
+    std::printf("%s: rendering %dx%d pixels, the game's frame buffer %dx%d\n", "save_screen_test", screen.pixelWidth,
+                screen.pixelHeight, screen.gameWidth, screen.gameHeight);
     if (!(dotd::platform::sdl::Init(config) && dotd::gfx::Init(screen.gameWidth, screen.gameHeight))) {
         std::printf("save_screen_test: no OpenGL 3.3 device\n");
         return 77;

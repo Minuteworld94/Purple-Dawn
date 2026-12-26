@@ -7,6 +7,7 @@
 // it the first time the texture is sampled (the game loads before the window exists in the tests, and headless runs
 // never make one).
 #pragma once
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -48,5 +49,11 @@ uint32_t RasterTextureDevice(RasterTexture* texture);
 // samples a hundred textures for the first time; the game calls this when a level has loaded, its loading screen
 // still up (with the shader programs, CShaderManagerPSGL.h). Main thread, while no load is running. Returns how many.
 int MakeRasterTexturesAhead();
+
+// [spyro port] The textures created since BeginFreshTextures (a level's load, spyro_port/level_ahead.h): the device
+// texture of each one with data and none yet, made now, until `deadline` (at least one each call). True once none is
+// left; *made counts the ones made. Main thread, while no load is running. Every platform.
+void BeginFreshTextures();
+bool MakeFreshTexturesAhead(std::chrono::steady_clock::time_point deadline, int* made);
 
 }  // namespace dotd::gfx

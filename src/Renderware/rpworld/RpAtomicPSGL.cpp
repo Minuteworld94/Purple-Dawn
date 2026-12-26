@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <mutex>
+#include <unordered_set>
 #include <vector>
 
 #include "Renderware/rpskin/RpSkin.h"
@@ -193,6 +195,42 @@ bool InstanceGeometry(RpGeometry* geometry, RpGeometryDevice* reuse) {
 bool RpAtomicPSGL_InstanceGeometry(RpGeometry* geometry) {
     if (geometry->device != nullptr) return !geometry->device->meshes.empty();
     return InstanceGeometry(geometry, nullptr);
+}
+
+// [spyro port] (RpAtomicPSGL.h) The geometries created since RpAtomicPSGL_BeginFreshGeometries.
+namespace {
+std::mutex g_freshMutex;
+std::unordered_set<RpGeometry*> g_freshGeometries;
+}  // namespace
+
+void RpAtomicPSGL_NoteGeometry(RpGeometry* geometry, bool exists) {
+    std::lock_guard<std::mutex> lock(g_freshMutex);
+    if (exists) {
+        g_freshGeometries.insert(geometry);
+    } else {
+        g_freshGeometries.erase(geometry);
+    }
+}
+
+void RpAtomicPSGL_BeginFreshGeometries() {
+    std::lock_guard<std::mutex> lock(g_freshMutex);
+    g_freshGeometries.clear();
+}
+
+bool RpAtomicPSGL_InstanceFreshGeometries(std::chrono::steady_clock::time_point deadline, int* made) {
+    if (!dotd::gfx::IsReady()) return true;
+    std::lock_guard<std::mutex> lock(g_freshMutex);
+    for (auto it = g_freshGeometries.begin(); it != g_freshGeometries.end();) {
+        RpGeometry* geometry = *it;
+        it = g_freshGeometries.erase(it);
+        if (geometry->device != nullptr || geometry->refCount <= 0 || (geometry->flags & rpGEOMETRYNATIVE) == 0 ||
+            geometry->repEntry == nullptr) {
+            continue;
+        }
+        if (RpAtomicPSGL_InstanceGeometry(geometry) && made != nullptr) ++*made;
+        if (std::chrono::steady_clock::now() >= deadline) return g_freshGeometries.empty();
+    }
+    return true;
 }
 
 // 0x0069d180 RW_RenderAtomicThroughPipeline + 0x006bafc8 DispatchPSGLPipelineMeshes: per mesh, PreparePSGLAtomicMeshShaders

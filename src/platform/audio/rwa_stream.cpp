@@ -4,12 +4,12 @@
 #include <algorithm>
 #include <string>
 #include <vector>
-#if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
+#include <functional>
 #include <memory>
 #include <thread>
-#endif
 
 #include "platform/audio/mixer.h"
 #include "platform/audio/rws.h"
@@ -58,9 +58,38 @@ bool DecodeItem(const std::string& hostPath, uint32_t item, ItemSamples* out) {
     return true;
 }
 
+// [spyro port] The PC build reads and decodes on threads too while the sound goes to a device (the game): a music
+// track (45 MB of PCM) read in the frame that starts it took 20-30 ms from the file cache, a quarter second from the
+// disk. The capture mode (the tests: the mix is compared) keeps the frame's own read, the same every run.
+bool g_threaded = false;  // this Advance's choice (RwaStreamPlayers_Advance)
+bool ThreadedLoads() {
 #if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
-// The web build: the item is read (over HTTP) and decoded on a thread of its own, since the frame cannot wait
-// half a second for a music track; the voice starts when the samples are there.
+    return true;
+#else
+    return dotd::audio::GetMode() == dotd::audio::Mode::Device;
+#endif
+}
+
+// [spyro port] The threads still reading at the process exit are waited for (a second at most): a thread inside fread
+// while the C runtime closes its files would end the game with a crash.
+std::atomic<int> g_threads{0};
+std::atomic<bool> g_exiting{false};
+void WaitForThreads() {
+    g_exiting.store(true);
+    for (int i = 0; i < 200 && g_threads.load() > 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+}
+void StartThread(std::function<void()> body) {
+    static const bool registered = std::atexit(WaitForThreads) == 0;
+    (void)registered;
+    g_threads.fetch_add(1);
+    std::thread([body = std::move(body)]() {
+        body();
+        g_threads.fetch_sub(1);
+    }).detach();
+}
+
+// The threaded builds (the web, Android, the PC's game): the item is read and decoded on a thread of its own, since
+// the frame cannot wait for a music track; the voice starts when the samples are there.
 struct ItemLoad {
     ItemSamples samples;
     bool ok = false;
@@ -92,7 +121,7 @@ void FeedThread(std::shared_ptr<Feed> feed, std::string hostPath, uint32_t item,
         bool readAny = false;
         bool logged = false;
         const auto start = std::chrono::steady_clock::now();
-        while (!feed->stop.load()) {
+        while (!feed->stop.load() && !g_exiting.load()) {
             if (dotd::audio::StreamQueuedFrames(feed->stream) > rate * 2) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
                 continue;
@@ -116,10 +145,9 @@ void FeedThread(std::shared_ptr<Feed> feed, std::string hostPath, uint32_t item,
             dotd::audio::StreamPush(feed->stream, samples.data(), got);
         }
     }
-    while (!feed->stop.load()) std::this_thread::sleep_for(std::chrono::milliseconds(50));  // (what is queued plays out)
+    while (!feed->stop.load() && !g_exiting.load()) std::this_thread::sleep_for(std::chrono::milliseconds(50));  // (what is queued plays out)
     dotd::audio::StreamDestroy(feed->stream);
 }
-#endif
 
 }  // namespace
 
@@ -148,13 +176,11 @@ struct RwaStreamPlayer {
     dotd::audio::PcmWave wave;
     std::vector<int16_t> pcm;
     uint32_t pcmItem = 0xffffffffu;
-#if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
     std::shared_ptr<ItemLoad> load;  // the item's samples on their way (see ItemLoad)
     std::shared_ptr<Feed> feed;      // a PCM source playing as it is read (see Feed)
     bool pcmSource = false;          // the source's first layer is 16-bit PCM
     uint32_t sourceRate = 0;
     uint32_t sourceChannels = 0;
-#endif
 };
 
 namespace {
@@ -187,11 +213,9 @@ void OpenSource(RwaStreamPlayer* p) {
         return;
     }
     const dotd::audio::RwsLayer& y = file.layers[0];
-#if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
     p->pcmSource = file.IsPcm16(0);
     p->sourceRate = y.sampleRate;
     p->sourceChannels = y.channels;
-#endif
     double bytesPerSecond = 0.0;
     if (file.IsAtrac3(0)) {
         bytesPerSecond = static_cast<double>(y.frameSize) * static_cast<double>(y.sampleRate) / 1024.0;
@@ -211,13 +235,11 @@ void OpenSource(RwaStreamPlayer* p) {
 float ItemSeconds(const RwaStreamPlayer* p) { return p->item < p->items.size() ? p->items[p->item].seconds : 0.0f; }
 
 void StopVoice(RwaStreamPlayer* p) {
-#if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
     if (p->feed) {
         dotd::audio::StreamSetPaused(p->feed->stream, true);  // silent at once; the feed's thread removes the stream
         p->feed->stop.store(true);
         p->feed.reset();
     }
-#endif
     if (p->voice < 0) return;
     dotd::audio::VoiceStop(p->voice);
     dotd::audio::VoiceDestroy(p->voice);
@@ -225,71 +247,67 @@ void StopVoice(RwaStreamPlayer* p) {
 }
 
 void PushGain(RwaStreamPlayer* p) {
-#if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
     if (p->feed) {  // (a mixer stream is not scaled by the voices' master level: applied here)
         dotd::audio::StreamSetGain(p->feed->stream, p->volume * p->itemVolume * dotd::audio::VoiceMasterLevel());
     }
-#endif
     if (p->voice < 0) return;
     const float gain = p->volume * p->itemVolume;
     dotd::audio::VoiceSetParams(p->voice, gain, gain, static_cast<float>(p->wave.sampleRate));
 }
 
+void AdoptSamples(RwaStreamPlayer* p, ItemSamples* samples) {
+    p->pcm.swap(samples->pcm);
+    p->wave.samples = p->pcm.data();
+    p->wave.channels = samples->channels;
+    p->wave.frames = static_cast<uint32_t>(p->pcm.size() / p->wave.channels);
+    p->wave.sampleRate = samples->sampleRate;
+    p->wave.name = samples->name;
+}
+
+// The item's samples asked for, once per item: decoded here, or on a thread (g_threaded) that StartVoice waits for.
+// [spyro port] Asked for as the play starts (and when a stream is primed paused), so the thread has the preroll's
+// frames as a head start.
+void RequestItem(RwaStreamPlayer* p) {
+    if (p->pcmItem == p->item) return;
+    p->pcmItem = p->item;
+    p->pcm.clear();
+    p->wave = dotd::audio::PcmWave();
+    if (g_threaded) {
+        std::shared_ptr<ItemLoad> load = std::make_shared<ItemLoad>();
+        p->load = load;
+        StartThread([load, path = p->hostPath, item = p->item]() {
+            load->ok = DecodeItem(path, item, &load->samples);
+            load->done.store(true);
+        });
+        return;
+    }
+    p->load.reset();
+    ItemSamples samples;
+    if (DecodeItem(p->hostPath, p->item, &samples)) AdoptSamples(p, &samples);
+}
+
 // The item's samples on a mixer voice from the current output position (decoded once per item).
 void StartVoice(RwaStreamPlayer* p) {
     if (p->voice >= 0 || dotd::audio::GetMode() == dotd::audio::Mode::Off) return;
-#if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
     if (p->feed) {
         PushGain(p);  // (follows the master level)
         return;
     }
-    if (p->pcmSource && p->sourceRate != 0) {
+    if (g_threaded && p->pcmSource && p->sourceRate != 0) {
         std::shared_ptr<Feed> feed = std::make_shared<Feed>();
         feed->stream = dotd::audio::StreamCreate(p->sourceRate, p->sourceChannels, "music");
         if (feed->stream < 0) return;
         p->feed = feed;
         PushGain(p);
-        std::thread(FeedThread, feed, p->hostPath, p->item, p->loop).detach();
+        StartThread([feed, path = p->hostPath, item = p->item, loop = p->loop]() { FeedThread(feed, path, item, loop); });
         return;
     }
-#endif
-    if (p->pcmItem != p->item) {
-        p->pcmItem = p->item;
-        p->pcm.clear();
-        p->wave = dotd::audio::PcmWave();
-#if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
-        std::shared_ptr<ItemLoad> load = std::make_shared<ItemLoad>();
-        p->load = load;
-        std::thread([load, path = p->hostPath, item = p->item]() {
-            load->ok = DecodeItem(path, item, &load->samples);
-            load->done.store(true);
-        }).detach();
-#else
-        ItemSamples samples;
-        if (DecodeItem(p->hostPath, p->item, &samples)) {
-            p->pcm.swap(samples.pcm);
-            p->wave.samples = p->pcm.data();
-            p->wave.channels = samples.channels;
-            p->wave.frames = static_cast<uint32_t>(p->pcm.size() / p->wave.channels);
-            p->wave.sampleRate = samples.sampleRate;
-            p->wave.name = samples.name;
-        }
-#endif
-    }
-#if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
+    RequestItem(p);
     if (p->load) {
         if (!p->load->done.load()) return;  // (asked again by the next Step)
-        if (p->load->ok) {
-            p->pcm.swap(p->load->samples.pcm);
-            p->wave.samples = p->pcm.data();
-            p->wave.channels = p->load->samples.channels;
-            p->wave.frames = static_cast<uint32_t>(p->pcm.size() / p->wave.channels);
-            p->wave.sampleRate = p->load->samples.sampleRate;
-            p->wave.name = p->load->samples.name;
-        }
+        if (p->load->ok) AdoptSamples(p, &p->load->samples);
         p->load.reset();
     }
-#endif
     if (p->wave.frames == 0) return;
     p->voice = dotd::audio::VoiceCreate();
     if (p->voice < 0) return;
@@ -347,9 +365,7 @@ void TakeRequests(RwaStreamPlayer* p, bool* moved) {
                 *moved = true;
             } else if (p->state == kRwaStreamPaused || p->state == kRwaStreamPausing) {
                 if (p->voice >= 0) dotd::audio::VoiceSetPaused(p->voice, false);
-#if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
                 if (p->feed) dotd::audio::StreamSetPaused(p->feed->stream, false);
-#endif
                 p->state = kRwaStreamPlaying;
                 *moved = true;
             }
@@ -365,9 +381,7 @@ void TakeRequests(RwaStreamPlayer* p, bool* moved) {
         case kRwaStreamCommandPause:
             if (p->state == kRwaStreamPlaying) {
                 if (p->voice >= 0) dotd::audio::VoiceSetPaused(p->voice, true);
-#if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
                 if (p->feed) dotd::audio::StreamSetPaused(p->feed->stream, true);
-#endif
                 p->state = kRwaStreamPausing;
                 *moved = true;
             } else if (p->state == kRwaStreamStopped) {
@@ -377,6 +391,7 @@ void TakeRequests(RwaStreamPlayer* p, bool* moved) {
                 // paused, status 4, until the cinematic plays it at +9115).
                 p->elapsed = kPrerollSeconds;  // primed while paused: the output starts with Play
                 p->state = kRwaStreamPaused;
+                if (g_threaded && !p->pcmSource && p->voice < 0) RequestItem(p);  // [spyro port] (see RequestItem)
                 *moved = true;
             }
             break;
@@ -415,6 +430,7 @@ void Step(RwaStreamPlayer* p, float seconds) {
                 }
             }
             if (p->elapsed > kPrerollSeconds) StartVoice(p);
+            else if (g_threaded && !p->pcmSource && p->voice < 0) RequestItem(p);  // [spyro port] (see RequestItem)
             break;
         }
         default:
@@ -503,6 +519,7 @@ void RwaStreamPlayer_SetLoop(RwaStreamPlayer* player, uint8_t loop) { player->lo
 namespace dotd::audio {
 
 void RwaStreamPlayers_Advance(float seconds) {
+    g_threaded = ThreadedLoads();
     for (RwaStreamPlayer* p : Players()) {
         bool moved = false;
         TakeRequests(p, &moved);

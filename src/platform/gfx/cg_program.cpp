@@ -436,7 +436,7 @@ bool BackgroundBuilds() {
         }
         if (setThreads != nullptr) setThreads(0xFFFFFFFFu);
         else g_backgroundBuilds = 0;
-        DOTD_LOG("cg: parallel_shader_compile %s (the prebuild hands over about 2 ms of programs per frame)",
+        DOTD_LOG("cg: parallel_shader_compile %s (the prebuild hands over a few ms of programs per frame)",
                  g_backgroundBuilds ? "asked for" : "not there");
 #endif
     }
@@ -600,7 +600,13 @@ bool FinishBuild(Build& b, bool wait) {
 // it serialises the compiles of every context (measured 2026-11-28: three compile threads with shared contexts took as
 // long and blocked the main thread's GL calls throughout), so the compiles stay on the main thread, a slice per frame.
 #ifndef __EMSCRIPTEN__
+#if defined(__ANDROID__)
 constexpr double kPrebuildBudgetMs = 2.0;  // per frame: the main thread's part (handing programs over, finishing them)
+#else
+// [spyro port] The PC: the game's own frame is 2-3 ms of the 16.7, so 4 ms of programs a frame (a warm driver cache
+// finishes the list in about 3 s; a cold one, about 3.5 ms a program, two a frame instead of six).
+constexpr double kPrebuildBudgetMs = 4.0;
+#endif
 constexpr size_t kPrebuildInFlight = 96;   // programs handed to the driver and not finished, at most
 std::vector<std::unique_ptr<Build>> g_prebuild;  // in queue order; kept until the threads are joined
 std::map<std::string, Build*> g_prebuildByKey;   // define list -> its build, until it is finished
@@ -701,7 +707,9 @@ void PollPrebuild() {
     if (g_prebuild.empty()) return;
     const auto start = std::chrono::steady_clock::now();
     auto spent = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
-    for (auto it = g_inFlight.begin(); it != g_inFlight.end();) {
+    // [spyro port] The budget holds for the finishing too: a finish is where the driver does its work (NVIDIA, its cache
+    // cold: 3-7 ms a program), and every finished one in flight (up to kPrebuildInFlight) was taken in one frame.
+    for (auto it = g_inFlight.begin(); it != g_inFlight.end() && spent() < kPrebuildBudgetMs;) {
         if (AdvancePrebuild(**it, false)) it = g_inFlight.erase(it);
         else ++it;
     }

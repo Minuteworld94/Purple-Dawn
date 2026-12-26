@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <string>
@@ -43,11 +44,52 @@ struct Row {
     std::function<void(int)> set;
 };
 
-// The resolution saved for the next start (-1: the one in use); the row shows it.
-int g_savedResolution = -1;
-
 const int kFpsChoices[] = {30, 60, 120, 144, 165, 240, 0};
-const std::pair<int, int> kResolutions[] = {{0, 0}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
+
+// The Resolution row's heights, and their widths for each Screen shape: 16:9, 21:9 (the ultrawide monitors' 2560x1080,
+// 3440x1440 and 5120x2160) and 32:9. A shape other than 16:9 widens the game's view (platform/gfx/device.h
+// ScreenSizeFor, the --resolution path). Both rows save `resolution` (16:9 at 720 as 0x0, the PS3's).
+const int kHeights[] = {720, 900, 1080, 1440, 2160};
+const int kWidths[3][5] = {{1280, 1600, 1920, 2560, 3840}, {1720, 2150, 2560, 3440, 5120}, {2560, 3200, 3840, 5120, 7680}};
+// The choices saved for the next start (-1: the ones in use); the rows show them.
+int g_savedResolution = -1;
+int g_savedShape = -1;
+
+std::vector<Row>& Rows();
+
+int ShapeOf(int width, int height) {
+    if (width <= 0 || height <= 0) return 0;
+    const double aspect = static_cast<double>(width) / height;
+    return aspect < 2.0 ? 0 : aspect < 3.0 ? 1 : 2;
+}
+int ResolutionIndex() {
+    if (g_savedResolution >= 0) return g_savedResolution;
+    const int height = MutableConfig().renderHeight;
+    int best = 0;
+    for (int i = 1; height > 0 && i < 5; ++i) {
+        if (std::abs(kHeights[i] - height) < std::abs(kHeights[best] - height)) best = i;
+    }
+    return best;
+}
+int ShapeIndex() {
+    const Config& c = MutableConfig();
+    return g_savedShape >= 0 ? g_savedShape : ShapeOf(c.renderWidth, c.renderHeight);
+}
+std::vector<std::string> ResolutionNames(int shape) {
+    std::vector<std::string> names;
+    for (int i = 0; i < 5; ++i) {
+        names.push_back(shape == 0 && i == 0 ? std::string("1280x720 PS3")
+                                             : std::to_string(kWidths[shape][i]) + "x" + std::to_string(kHeights[i]));
+    }
+    return names;
+}
+void SaveResolution(int index, int shape) {
+    // (only saved: the frame buffers are made at the start)
+    Save("resolution", shape == 0 && index == 0 ? std::string("0x0")
+                                                : std::to_string(kWidths[shape][index]) + "x" + std::to_string(kHeights[index]));
+    g_savedResolution = index;
+    g_savedShape = shape;
+}
 
 std::vector<Row> MakeRows() {
     std::vector<Row> rows;
@@ -139,27 +181,18 @@ std::vector<Row> MakeRows() {
                         Save("msaa", std::to_string(got));
                         Save("fxaa", fxaa ? "1" : "0");
                     }});
-    {
-        std::vector<std::string> names;
-        for (const auto& [w, h] : kResolutions) {
-            names.push_back(w == 0 ? std::string("1280x720 PS3") : std::to_string(w) + "x" + std::to_string(h));
-        }
-        rows.push_back({"Resolution", "The pixels the game is drawn at. Takes effect the next time the game starts.", names,
-                        [] {
-                            if (g_savedResolution >= 0) return g_savedResolution;
-                            const Config& c = MutableConfig();
-                            for (int i = 0; i < static_cast<int>(std::size(kResolutions)); ++i) {
-                                if (kResolutions[i].first == c.renderWidth && kResolutions[i].second == c.renderHeight) return i;
-                            }
-                            return 0;
-                        },
-                        [](int v) {
-                            // (only saved: the frame buffers are made at the start)
-                            const auto [w, h] = kResolutions[v];
-                            Save("resolution", std::to_string(w) + "x" + std::to_string(h));
-                            g_savedResolution = v;
-                        }});
-    }
+    rows.push_back({"Resolution", "The pixels the game is drawn at. Takes effect the next time the game starts.",
+                    ResolutionNames(ShapeIndex()), [] { return ResolutionIndex(); },
+                    [](int v) { SaveResolution(v, ShapeIndex()); }});
+    // Ultrawide: the Resolution row's sizes made wider (its names follow).
+    rows.push_back({"Screen shape", "Ultrawide 21 by 9, super ultrawide 32 by 9. Takes effect the next time the game starts.",
+                    {"Standard", "Ultrawide", "Super ultrawide"}, [] { return ShapeIndex(); },
+                    [](int v) {
+                        SaveResolution(ResolutionIndex(), v);
+                        for (Row& row : Rows()) {
+                            if (std::strcmp(row.name, "Resolution") == 0) row.values = ResolutionNames(v);
+                        }
+                    }});
     rows.push_back({"FPS counter", "The frame rate in the top right corner.", {"Off", "On"},
                     [] { return MutableConfig().showFps ? 1 : 0; },
                     [](int v) {
