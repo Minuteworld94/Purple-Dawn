@@ -226,6 +226,22 @@ void SetBarColor(CBillboard2d* bar, const void* color) {
     bar->SetColor(copy);
 }
 
+// [spyro port] Wider than 16:9: the PC's 21:9 and 32:9 pictures (a PS3 picture is 16:9 or 4:3).
+bool WiderThanPs3(float heightOverWidth) { return heightOverWidth < 0.5625f - 0.0001f; }
+
+// The bands' height (a fraction of the picture's height) for a scene framed at `framing` (m_fBandHeight, its width over
+// height: 2.35 in the cut scenes), at a picture `heightOverWidth` (the camera context's): the PS3's formula (fdivs,
+// fadds). [spyro port] A picture already as wide as the framing (21:9, 32:9) gives a negative height, and with it the
+// slides run inside out: the bands are left on the picture, or slide across it and never stop (the scene never ends).
+// There the height is 0: no bands, and a slide ends at once (NoBands). 16:9 and 4:3: the PS3's value.
+float BandHeightAt(float heightOverWidth, float framing) {
+    const float h = (-0.5f / (heightOverWidth * framing)) + 0.5f;
+    return (h < 0.0f && WiderThanPs3(heightOverWidth)) ? 0.0f : h;
+}
+float BandHeight(float framing) { return BandHeightAt(CameraContext_GetHeightOverWidth(), framing); }
+// [spyro port] No bands at this picture's shape (BandHeightAt gave 0 for a wide picture).
+bool NoBands(float h) { return h == 0.0f && WiderThanPs3(CameraContext_GetHeightOverWidth()); }
+
 // The listeners' MessageProc ids (0x500 | what).
 constexpr uint8_t kSceneStarted = 0;
 constexpr uint8_t kPlayingStateChanged = 1;
@@ -443,7 +459,7 @@ void CKCinematicScene::StartEntryTransition() {
     CBillboard2d* bar1 = Band(service, 1);
     CBillboard2d* quad = Band(service, 2);
     uint8_t* color = reinterpret_cast<uint8_t*>(&m_BandColor);
-    const float h = (-0.5f / (CameraContext_GetHeightOverWidth() * m_fBandHeight)) + 0.5f;  // fdivs, fadds
+    const float h = BandHeight(m_fBandHeight);  // [spyro port] (the PS3's formula; 0 for a wide picture)
     const float centre = h * 0.5f;                    // fmuls f12 = f31 * 0.5
     const float lower = ppc::fmadds(h, -0.5f, 1.0f);  // fmadds f0 = f31 * -0.5 + 1.0
     if (mode == 1) {
@@ -518,7 +534,7 @@ void CKCinematicScene::UpdateTransition(IKTime* time) {
     SBandColor* band = &service->m_scBandColor;
     CBillboard2d* bar0 = Band(service, 0);
     CBillboard2d* bar1 = Band(service, 1);
-    const float h = (-0.5f / (CameraContext_GetHeightOverWidth() * m_fBandHeight)) + 0.5f;
+    const float h = BandHeight(m_fBandHeight);  // [spyro port] (the PS3's formula; 0 for a wide picture)
     const float dt = time->m_afDeltaTime[0];
 
     if (std::memcmp(band->m_acCurrent, band->m_acTarget, 4) != 0) {
@@ -555,7 +571,8 @@ void CKCinematicScene::UpdateTransition(IKTime* time) {
         } else if (mode == 0) {
             m_baBlackBandData = static_cast<uint8_t>(m_baBlackBandData & 0xdf);
         } else if (mode == 2) {
-            const float position = m_fCurCenterPos - m_fAlphaSpeed * dt;
+            float position = m_fCurCenterPos - m_fAlphaSpeed * dt;
+            if (NoBands(h)) position = 0.0f;  // [spyro port] no bands at this shape: the slide ends at once
             if (position <= 0.0f) {
                 m_fCurCenterPos = 0.0f;
                 m_baBlackBandData = static_cast<uint8_t>(m_baBlackBandData & 0xdf);
@@ -591,7 +608,8 @@ void CKCinematicScene::UpdateTransition(IKTime* time) {
         if ((m_baData & 0x2000) == 0) service->RemoveCinemaBars();
         service->NotifyListeners(this, kSceneEnded);
     } else if (mode == 2) {
-        const float position = ppc::fmadds(m_fAlphaSpeed, dt, m_fCurCenterPos);
+        float position = ppc::fmadds(m_fAlphaSpeed, dt, m_fCurCenterPos);
+        if (NoBands(h)) position = h;  // [spyro port] no bands at this shape: the slide ends at once
         if (h <= position) {
             if ((service->m_baData & 0x20) == 0) {
                 m_fCurCenterPos = 0.0f;
@@ -853,7 +871,7 @@ void CKCinematicScene::StartExitTransition(int32_t signal) {
     CBillboard2d* bar1 = Band(service, 1);
     CBillboard2d* quad = Band(service, 2);
     uint8_t* color = reinterpret_cast<uint8_t*>(&m_BandColor);
-    const float h = (-0.5f / (CameraContext_GetHeightOverWidth() * m_fBandHeight)) + 0.5f;
+    const float h = BandHeight(m_fBandHeight);  // [spyro port] (the PS3's formula; 0 for a wide picture)
     const float centre = h * 0.5f;
     const float lower = ppc::fmadds(h, -0.5f, 1.0f);
     if (mode == 1) {
@@ -907,6 +925,37 @@ void CKCinematicScene::StartExitTransition(int32_t signal) {
         service->ShowFadeQuad();
     }
     m_baBlackBandData = static_cast<uint8_t>((m_baBlackBandData & 0x80) | (m_baBlackBandData & 0x3f) | 0x40);
+}
+
+// [spyro port] The picture's shape changed while this scene plays with bands (PC Settings; CKSrvCinematic::Update). The
+// PS3 placed the bands only when a transition started, at a shape that never changed. A slide that runs (mode 2) keeps
+// its progress at the new height (its place and speed scaled); bands taken away by a CKBlackBandBloc (the service's bit
+// 5) stay away at the new height; with `placeBars` the two bands are put again for the new shape, the upper one at the
+// top of the picture and the lower one at the bottom.
+void CKCinematicScene::RefitBands(float oldHeightOverWidth, bool placeBars) {
+    CKSrvCinematic* service = Service();
+    const float before = BandHeightAt(oldHeightOverWidth, m_fBandHeight);
+    const float after = BandHeight(m_fBandHeight);
+    const uint8_t b = m_baBlackBandData;
+    const bool entrySlide = (b & 0x20) != 0 && ((b >> 1) & 3) == 2;
+    const bool exitSlide = (b & 0x60) == 0x40 && ((b >> 3) & 3) == 2;
+    const bool away = (b & 0x60) == 0 && (service->m_baData & 0x20) != 0;
+    if (entrySlide || exitSlide) {
+        m_fCurCenterPos = before != 0.0f ? m_fCurCenterPos * (after / before) : 0.0f;
+        m_fAlphaSpeed = after / (entrySlide ? m_fAppearTime : m_fDisappearTime);
+    } else if (away) {
+        m_fCurCenterPos = after;
+    }
+    if (!placeBars) return;
+    const float offset = (entrySlide || exitSlide || away) ? m_fCurCenterPos : 0.0f;
+    CBillboard2d* bar0 = Band(service, 0);
+    CBillboard2d* bar1 = Band(service, 1);
+    CBillboard2d* upper = bar0->m_vPosition.m_fY >= bar1->m_vPosition.m_fY ? bar0 : bar1;
+    CBillboard2d* lower = upper == bar0 ? bar1 : bar0;
+    SetBarPosition(upper, 0.5f, ppc::fmadds(after, -0.5f, 1.0f) + offset);
+    SetBarPosition(lower, 0.5f, ppc::fmsubs(after, 0.5f, offset));
+    SetBarSize(bar0, 1.5f, after);
+    SetBarSize(bar1, 1.5f, after);
 }
 
 // 0x00169890 CKCinematicScene_StartFadeTransition_maybe

@@ -383,6 +383,11 @@ target_link_libraries(perf_test PRIVATE dotd_game)
 add_executable(menu_switch_test tests/spyro_port/menu_switch_test.cpp tests/c15/boot_helper.cpp)
 dotd_test_setup(menu_switch_test)
 target_link_libraries(menu_switch_test PRIVATE dotd_game)
+# [spyro port] bands_test (not a ctest, the same needs): the cinema bands at the wide screen shapes, switched while they
+# show, with pictures (tests/spyro_port/bands_test.cpp).
+add_executable(bands_test tests/spyro_port/bands_test.cpp tests/c15/boot_helper.cpp)
+dotd_test_setup(bands_test)
+target_link_libraries(bands_test PRIVATE dotd_game)
 # [spyro port] xbox360_icons: the Xbox 360 button pictures read from the player's Xbox 360 game (DOTD_X360_GAME = its
 # disc image or folder; skipped without; tests/spyro_port/xbox360_icons_test.cpp).
 add_executable(xbox360_icons_test tests/spyro_port/xbox360_icons_test.cpp)

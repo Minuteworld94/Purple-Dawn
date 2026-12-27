@@ -66,6 +66,7 @@
 
 #include "k2000/cameras/CKSrvCamera.h"
 #include "k2000/graphical/fx/CBillboard2d.h"
+#include "k2000/graphical/ui/CameraContextUi.h"  // [spyro port]
 #include "k2000/graphical/ui/CManager2d.h"
 #include "k2000/graphical/ui/CScene2d.h"
 #include "k2000/io/IKFile.h"
@@ -167,6 +168,29 @@ int32_t CKSrvCinematic::Load(IKFile* file, int32_t type) {
 namespace {
 CKCinematicScene* SceneAt(CKSrvCinematic* service, uint32_t index) {
     return static_cast<CKCinematicScene*>(service->m_pSceneList[index]);
+}
+
+// [spyro port] The picture's shape (the camera context's height over width) Update last saw; 0 before the first.
+float g_bandShape = 0.0f;
+// [spyro port] When PC Settings changes the picture's shape while the game runs, every scene that plays with bands
+// refits them (CKCinematicScene::RefitBands): the one whose transition runs, or else the first, puts the bands again.
+void RefitBandsAfterShapeChange(CKSrvCinematic* service) {
+    const float shape = CameraContext_GetHeightOverWidth();
+    const float old = g_bandShape;
+    g_bandShape = shape;
+    if (old == 0.0f || old == shape) return;
+    CKCinematicScene* owner = nullptr;
+    for (uint32_t i = 0; i < service->m_ui32SceneNumber; ++i) {
+        CKCinematicScene* scene = SceneAt(service, i);
+        if ((scene->m_baData & 1) == 0 || (scene->m_baBlackBandData & 1) == 0) continue;
+        const bool moving = (scene->m_baBlackBandData & 0x60) != 0;
+        if (owner == nullptr || (moving && (owner->m_baBlackBandData & 0x60) == 0)) owner = scene;
+    }
+    for (uint32_t i = 0; i < service->m_ui32SceneNumber; ++i) {
+        CKCinematicScene* scene = SceneAt(service, i);
+        if ((scene->m_baData & 1) == 0 || (scene->m_baBlackBandData & 1) == 0) continue;
+        scene->RefitBands(old, scene == owner);
+    }
 }
 }  // namespace
 
@@ -464,6 +488,7 @@ void CKSrvCinematic::ActivateNode(IKCinematicElement* source, IKCinematicElement
 // scene that plays is updated, and one whose bit 15 is set (a start was requested) is started.
 void CKSrvCinematic::Update(IKTime* time) {
     if (time->m_eCurrentState != 0) return;
+    RefitBandsAfterShapeChange(this);  // [spyro port] the picture's shape changed (PC Settings): the bands refitted
     CScene2d* ui = static_cast<CScene2d*>(Ui()->m_pFirstScene);
     ui->RemoveChild(static_cast<CBillboard2d*>(m_pBlackBandBillBoard[0]));
     ui->RemoveChild(static_cast<CBillboard2d*>(m_pBlackBandBillBoard[1]));

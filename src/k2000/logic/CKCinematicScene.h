@@ -87,6 +87,9 @@ public:
     // (bits 3-4 of m_baBlackBandData) and the exit transition (bit 6) started; `signal` queues the end trigger for the
     // slide mode.
     void StartExitTransition(int32_t signal);
+    // [spyro port] The picture's shape changed while the scene plays with bands (CKSrvCinematic::Update): a slide keeps
+    // its progress at the new band height; with `placeBars` the bands are put again for the new shape.
+    void RefitBands(float oldHeightOverWidth, bool placeBars);
     // 0x00169890 CKCinematicScene_StartFadeTransition_maybe: the fade to black of the whole scene started.
     void StartFadeTransition();
     // 0x0016bdb0 CKCinematicScene_EndImmediate_maybe: the scene's actors placed at their beacons and the scene ended at once.
