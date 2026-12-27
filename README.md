@@ -77,7 +77,11 @@ Without the Xbox 360 game, **Claude** gives Xbox-style look-alike pictures inste
 
 ## Controls
 
-Gamepads work with no setup. Keyboard (RPCS3's default layout): **Enter** START, **X** cross, **C** circle, **Z**
+Gamepads work with no setup and can be plugged in or out at any time. Playing alone, any connected pad controls the
+game. In **2 Players**, the first pad is player 1 and the second is player 2; a pad unplugged and plugged back in keeps
+its place. Pads also work while the game window is not the focused window.
+
+Keyboard (RPCS3's default layout): **Enter** START, **X** cross, **C** circle, **Z**
 square, **V** triangle, **WASD** move, **arrows** d-pad, **Q / E** L1 / R1, **R / T** L2 / R2, **Space** SELECT.
 Change them in the launcher's **Controls...** or with `key_<button>` lines in `dotd.ini`.
 

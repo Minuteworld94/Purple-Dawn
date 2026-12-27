@@ -8,15 +8,28 @@
 #include "Renderware/rwcore/RwMatrix.h"
 #include "k2000/cameras/CameraContext.h"
 #include "k2000/graphical/ui/CManager2d.h"
+#include "k2000/logic/CDefaultGameManager.h"
+#include "k2000/misc/Engine.h"
 #include "k2000/render/CRenderer.h"
 #include "platform/cell/pad.h"
+#include "platform/net/coop_session.h"
+#include "platform/sdl/app.h"
 #include "spyro_port/lockon.h"
 #include "spyro_port/pc_settings.h"
 
 namespace spyro_port {
 namespace {
 
+// Who plays on this machine, for the pad layer (sdl::SetOnePlayer): one player, any pad plays; two (the game's 2 Players),
+// pad 1 is player 1 and pad 2 player 2. Online co-op has one player here.
+void TellPlayers() {
+    CDefaultGameManager* manager = g_pEngine != nullptr ? g_pEngine->m_gameManager : nullptr;
+    const bool two = manager != nullptr && !dotd::platform::coop::IsActive() && manager->GetPlayerCount() >= 2;
+    dotd::platform::sdl::SetOnePlayer(!two);
+}
+
 void FilterPad(int port, uint16_t words[24]) {
+    if (port == 0) TellPlayers();  // (each frame: the game reads port 0 every frame)
     // The PC Settings screen first: while open it takes the whole pad (no lock-on press either).
     if (settings::FilterPad(port, words)) return;
     lockon::FilterPad(port, words);

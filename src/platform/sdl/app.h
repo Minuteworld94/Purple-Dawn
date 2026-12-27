@@ -45,7 +45,9 @@ void* GetGLProcAddress(const char* name);
 
 // PS3 pad words for a port, laid out like CellPadData.button[2..23]:
 //   words[2] digital1, [3] digital2, [4..7] analog RX, RY, LX, LY, [8..19] pressure, [20..23] sensors.
-// Port 0 combines the first gamepad and the keyboard. Returns false when nothing is on that port.
+// Port 0 combines the keyboard with the first gamepad ([spyro port] with every gamepad while one player plays:
+// SetOnePlayer); port n > 0 is the gamepad on port n. A gamepad keeps its port while connected; a new one takes the
+// lowest free port. Returns false when nothing is on that port.
 bool ReadPad(int port, uint16_t words[24]);
 // A pad drawn on a touch screen (the web page's controls): the digital words and the stick bytes (centre 128),
 // merged into port 0 like the keyboard. Any thread.
@@ -53,5 +55,9 @@ void SetTouchPad(uint16_t digital1, uint16_t digital2, uint8_t leftX, uint8_t le
 int ConnectedPadCount();
 int PhysicalGamepadCount();
 void Rumble(int port, uint8_t smallMotor, uint8_t largeMotor);
+// [spyro port] One player on this machine (the default): port 0 reads every pad, so whichever pad is picked up plays,
+// and port 0's rumble goes to the pad last played. Two players: pad 1 is port 0, pad 2 port 1, as on the PS3. The
+// game side sets it from the game's player count (spyro_port.cpp).
+void SetOnePlayer(bool onePlayer);
 
 }  // namespace dotd::platform::sdl

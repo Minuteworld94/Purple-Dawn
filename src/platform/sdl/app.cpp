@@ -33,7 +33,20 @@ SDL_Window* g_window = nullptr;
 SDL_GLContext g_context = nullptr;
 std::string g_baseTitle = "The Legend of Spyro: Dawn of the Dragon (dotd)";
 std::mutex g_padMutex;
-std::vector<SDL_Gamepad*> g_gamepads;  // in connection order; index = PS3 port
+// [spyro port] The pads by PS3 port. A pad keeps its port while it is connected: a new pad takes the lowest free port,
+// an unplugged one frees its own and the others keep theirs (as on the PS3), so a pad unplugged and plugged in again
+// (or a wireless pad that turned itself off and on) comes back on its port. A pad SDL reports twice (SDL_GetGamepads at
+// start-up, then an "added" event for the same pad) is opened once. (Before, the pads were a list in connection order:
+// a pad plugged in before the start took ports 0 and 1, and once unplugged port 0 kept the closed copy, so no pad
+// played player 1 again; an unplugged pad also moved the pads after it down a port.)
+constexpr int kPadPorts = 7;  // CELL_PAD_MAX_PORT_NUM
+struct PadSlot {
+    SDL_Gamepad* pad = nullptr;
+    SDL_JoystickID id = 0;
+};
+PadSlot g_pads[kPadPorts];               // under g_padMutex
+int g_lastPlayed = -1;                   // the port of the pad played last (MarkPlayed; under g_padMutex)
+std::atomic<bool> g_onePlayer{true};     // SetOnePlayer
 
 // PS3 bit layout (CellPadData digital words)
 enum : uint16_t {
@@ -46,15 +59,37 @@ enum : uint16_t {
 uint16_t AxisToByte(int16_t v) { return static_cast<uint16_t>((static_cast<int>(v) + 32768) >> 8); }
 uint16_t TriggerToByte(int16_t v) { return static_cast<uint16_t>(v <= 0 ? 0 : (static_cast<int>(v) * 255) / 32767); }
 
-void OpenGamepad(SDL_JoystickID id) {
-    SDL_Gamepad* gp = SDL_OpenGamepad(id);
-    if (!gp) return;
+int PadCountLocked() {
     int count = 0;
+    for (const PadSlot& slot : g_pads) count += slot.pad != nullptr ? 1 : 0;
+    return count;
+}
+
+const char* NameOr(const char* name) { return name != nullptr ? name : "?"; }
+
+void OpenGamepad(SDL_JoystickID id) {
+    int count = -1;
     {
         std::lock_guard<std::mutex> lock(g_padMutex);
-        g_gamepads.push_back(gp);
-        count = static_cast<int>(g_gamepads.size());
-        DOTD_LOG("pad: connected '%s' as port %d", SDL_GetGamepadName(gp), count - 1);
+        for (const PadSlot& slot : g_pads) {
+            if (slot.pad != nullptr && slot.id == id) return;  // open already (the start-up list, then its event)
+        }
+        int port = 0;
+        while (port < kPadPorts && g_pads[port].pad != nullptr) ++port;
+        if (port == kPadPorts) {
+            DOTD_LOG("pad: '%s' not used: all %d ports have a pad", NameOr(SDL_GetGamepadNameForID(id)), kPadPorts);
+            return;
+        }
+        SDL_Gamepad* gp = SDL_OpenGamepad(id);
+        if (gp == nullptr) {
+            DOTD_LOG("pad: '%s' could not be opened: %s", NameOr(SDL_GetGamepadNameForID(id)), SDL_GetError());
+            return;
+        }
+        g_pads[port].pad = gp;
+        g_pads[port].id = id;
+        SDL_SetGamepadPlayerIndex(gp, port);  // the player lights of the pads that have them
+        count = PadCountLocked();
+        DOTD_LOG("pad: '%s' connected as port %d (%d pad(s))", NameOr(SDL_GetGamepadName(gp)), port, count);
     }
     android_bridge::NotifyGamepadCount(count);
 }
@@ -63,17 +98,31 @@ void CloseGamepad(SDL_JoystickID id) {
     int count = -1;
     {
         std::lock_guard<std::mutex> lock(g_padMutex);
-        for (size_t i = 0; i < g_gamepads.size(); ++i) {
-            if (SDL_GetGamepadID(g_gamepads[i]) == id) {
-                DOTD_LOG("pad: port %d disconnected", static_cast<int>(i));
-                SDL_CloseGamepad(g_gamepads[i]);
-                g_gamepads.erase(g_gamepads.begin() + static_cast<long>(i));
-                count = static_cast<int>(g_gamepads.size());
-                break;
-            }
+        for (int port = 0; port < kPadPorts; ++port) {
+            PadSlot& slot = g_pads[port];
+            if (slot.pad == nullptr || slot.id != id) continue;
+            SDL_CloseGamepad(slot.pad);
+            slot = PadSlot{};
+            if (g_lastPlayed == port) g_lastPlayed = -1;
+            count = PadCountLocked();
+            DOTD_LOG("pad: port %d disconnected (%d pad(s) left)", port, count);
+            break;
         }
     }
     if (count >= 0) android_bridge::NotifyGamepadCount(count);
+}
+
+// A pad SDL no longer reports as connected is closed too (should its "removed" event ever be missed).
+void CloseLostGamepads() {
+    SDL_JoystickID lost[kPadPorts];
+    int count = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_padMutex);
+        for (const PadSlot& slot : g_pads) {
+            if (slot.pad != nullptr && !SDL_GamepadConnected(slot.pad)) lost[count++] = slot.id;
+        }
+    }
+    for (int i = 0; i < count; ++i) CloseGamepad(lost[i]);
 }
 
 void ReadGamepad(SDL_Gamepad* gp, uint16_t w[24]) {
@@ -103,6 +152,36 @@ void ReadGamepad(SDL_Gamepad* gp, uint16_t w[24]) {
     w[5] = AxisToByte(SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHTY));
     w[6] = AxisToByte(SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTX));
     w[7] = AxisToByte(SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTY));
+}
+
+// Words with nothing pressed: sticks centred, sensors level.
+void NeutralWords(uint16_t w[24]) {
+    std::memset(w, 0, 24 * sizeof(uint16_t));
+    w[4] = w[5] = w[6] = w[7] = 0x80;
+    w[20] = w[21] = w[22] = w[23] = 512;
+}
+
+// [spyro port] The pad `id` was played (a button pressed, a stick or trigger pushed well over): one player's rumble goes to it.
+void MarkPlayed(SDL_JoystickID id) {
+    std::lock_guard<std::mutex> lock(g_padMutex);
+    for (int port = 0; port < kPadPorts; ++port) {
+        if (g_pads[port].pad != nullptr && g_pads[port].id == id) g_lastPlayed = port;
+    }
+}
+
+// [spyro port] One player: a pad's words added to port 0's. The buttons and pressures of every pad; each stick from the pad
+// that pushes it farthest.
+void MergeWords(uint16_t w[24], const uint16_t pad[24]) {
+    w[2] |= pad[2];
+    w[3] |= pad[3];
+    for (int i = 8; i < 20; ++i) w[i] = std::max(w[i], pad[i]);
+    for (int s = 4; s < 8; s += 2) {  // the right stick (4, 5), the left stick (6, 7)
+        const int px = pad[s] - 0x80, py = pad[s + 1] - 0x80, wx = w[s] - 0x80, wy = w[s + 1] - 0x80;
+        if (px * px + py * py > wx * wx + wy * wy) {
+            w[s] = pad[s];
+            w[s + 1] = pad[s + 1];
+        }
+    }
 }
 
 // Keyboard on port 0 (merged into port 0's words; a pressed key overrides the gamepad's value). The keys of each pad
@@ -454,6 +533,11 @@ void CheckVsync() {
 }  // namespace
 
 bool Init(const Config& cfg) {
+#ifndef __EMSCRIPTEN__
+    // [spyro port] Pads are read while the game's window is not the focused one. SDL drops pad input then by default, so a
+    // game window that opened behind another one (the launcher, a console) read no pad until it was clicked.
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_EVENTS)) {
         DOTD_LOG("sdl: SDL_Init failed: %s", SDL_GetError());
         return false;
@@ -532,6 +616,7 @@ bool Init(const Config& cfg) {
     g_frameRate = cfg.frameRate;
     g_vsyncWanted = cfg.vsync;
     ChoosePacing();
+    // The pads plugged in now (SDL also sends an "added" event for each of them: OpenGamepad opens a pad once).
     int count = 0;
     SDL_JoystickID* ids = SDL_GetGamepads(&count);
     for (int i = 0; i < count; ++i) OpenGamepad(ids[i]);
@@ -544,8 +629,11 @@ bool Init(const Config& cfg) {
 void Shutdown() {
     {
         std::lock_guard<std::mutex> lock(g_padMutex);
-        for (SDL_Gamepad* gp : g_gamepads) SDL_CloseGamepad(gp);
-        g_gamepads.clear();
+        for (PadSlot& slot : g_pads) {
+            if (slot.pad != nullptr) SDL_CloseGamepad(slot.pad);
+            slot = PadSlot{};
+        }
+        g_lastPlayed = -1;
     }
     if (g_context) SDL_GL_DestroyContext(g_context);
     if (g_window) SDL_DestroyWindow(g_window);
@@ -567,6 +655,18 @@ void PumpEvents() {
             break;
         case SDL_EVENT_GAMEPAD_REMOVED:
             CloseGamepad(e.gdevice.which);
+            break;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:  // [spyro port]
+            MarkPlayed(e.gbutton.which);
+            break;
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:  // [spyro port] (half way or more)
+            if (e.gaxis.value > 16384 || e.gaxis.value < -16384) MarkPlayed(e.gaxis.which);
+            break;
+        case SDL_EVENT_JOYSTICK_ADDED:  // [spyro port] (a device SDL has no button layout for is not used: said once)
+            if (!SDL_IsGamepad(e.jdevice.which)) {
+                DOTD_LOG("pad: '%s' is not a known pad (SDL has no button layout for it): not used",
+                         NameOr(SDL_GetJoystickNameForID(e.jdevice.which)));
+            }
             break;
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP:
@@ -592,6 +692,7 @@ void PumpEvents() {
             break;
         }
     }
+    CloseLostGamepads();  // [spyro port]
 }
 
 namespace {
@@ -756,15 +857,22 @@ void SetWindowTitle(const char* title) {
 void* GetGLProcAddress(const char* name) { return reinterpret_cast<void*>(SDL_GL_GetProcAddress(name)); }
 
 bool ReadPad(int port, uint16_t words[24]) {
-    std::memset(words, 0, 24 * sizeof(uint16_t));
-    words[4] = words[5] = words[6] = words[7] = 0x80;  // sticks centred
-    words[20] = words[21] = words[22] = 512;           // sensors neutral
-    words[23] = 512;
+    NeutralWords(words);
     bool present = false;
     {
         std::lock_guard<std::mutex> lock(g_padMutex);
-        if (port >= 0 && port < static_cast<int>(g_gamepads.size())) {
-            ReadGamepad(g_gamepads[static_cast<size_t>(port)], words);
+        if (port == 0 && g_onePlayer.load(std::memory_order_relaxed)) {
+            // [spyro port] One player: every pad plays (SetOnePlayer).
+            for (int p = 0; p < kPadPorts; ++p) {
+                if (g_pads[p].pad == nullptr) continue;
+                uint16_t pad[24];
+                NeutralWords(pad);
+                ReadGamepad(g_pads[p].pad, pad);
+                MergeWords(words, pad);
+                present = true;
+            }
+        } else if (port >= 0 && port < kPadPorts && g_pads[port].pad != nullptr) {
+            ReadGamepad(g_pads[port].pad, words);
             present = true;
         }
     }
@@ -786,21 +894,36 @@ void SetTouchPad(uint16_t digital1, uint16_t digital2, uint8_t leftX, uint8_t le
 
 int ConnectedPadCount() {
     std::lock_guard<std::mutex> lock(g_padMutex);
-    const int n = static_cast<int>(g_gamepads.size());
+    const int n = PadCountLocked();
     return n > 0 ? n : 1;  // the keyboard counts as port 0
 }
 
 int PhysicalGamepadCount() {
     std::lock_guard<std::mutex> lock(g_padMutex);
-    return static_cast<int>(g_gamepads.size());
+    return PadCountLocked();
 }
 
 void Rumble(int port, uint8_t smallMotor, uint8_t largeMotor) {
     std::lock_guard<std::mutex> lock(g_padMutex);
-    if (port < 0 || port >= static_cast<int>(g_gamepads.size())) return;
+    if (port < 0 || port >= kPadPorts) return;
+    int target = port;
+    if (port == 0 && g_onePlayer.load(std::memory_order_relaxed)) {
+        // [spyro port] One player: the pad last played (else the first one).
+        target = g_lastPlayed >= 0 && g_pads[g_lastPlayed].pad != nullptr ? g_lastPlayed : -1;
+        for (int p = 0; target < 0 && p < kPadPorts; ++p) {
+            if (g_pads[p].pad != nullptr) target = p;
+        }
+        if (target < 0) return;
+    }
+    if (g_pads[target].pad == nullptr) return;
     const Uint16 low = static_cast<Uint16>(largeMotor * 257);
     const Uint16 high = static_cast<Uint16>(smallMotor ? 0xffff : 0);
-    SDL_RumbleGamepad(g_gamepads[static_cast<size_t>(port)], low, high, 200);
+    SDL_RumbleGamepad(g_pads[target].pad, low, high, 200);
+}
+
+void SetOnePlayer(bool onePlayer) {  // [spyro port]
+    if (g_onePlayer.exchange(onePlayer) == onePlayer) return;
+    DOTD_LOG(onePlayer ? "pad: one player: every pad plays" : "pad: two players: pad 1 plays player 1, pad 2 player 2");
 }
 
 }  // namespace dotd::platform::sdl

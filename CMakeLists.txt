@@ -390,6 +390,11 @@ dotd_test_setup(xbox360_icons_test)
 target_link_libraries(xbox360_icons_test PRIVATE dotd_game)
 add_test(NAME xbox360_icons COMMAND xbox360_icons_test)
 set_tests_properties(xbox360_icons PROPERTIES SKIP_RETURN_CODE 77)
+# [spyro port] Pads plugged in and out (SDL virtual pads; the machine's own pads are hidden from it).
+add_executable(pad_hotplug_test tests/spyro_port/pad_hotplug_test.cpp)
+dotd_test_setup(pad_hotplug_test)
+target_link_libraries(pad_hotplug_test PRIVATE dotd_platform)
+add_test(NAME pad_hotplug COMMAND pad_hotplug_test)
 
 # fps_timing (not a ctest): the --fps N timing measurements, run by hand with DOTD_TEST_FPS (tests/c15/fps_timing.cpp).
 add_executable(fps_timing tests/c15/fps_timing.cpp tests/c15/boot_helper.cpp)

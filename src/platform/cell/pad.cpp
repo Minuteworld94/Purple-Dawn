@@ -66,7 +66,10 @@ int32_t cellPadGetInfo2(CellPadInfo2* info) {
     info->system_info = 0;  // bit 0: input intercepted by the system (never on the host)
     uint16_t words[24];
     for (uint32_t p = 0; p < g_maxConnect; ++p) {
-        if (!ReadSource(static_cast<int>(p), words)) continue;
+        if (!ReadSource(static_cast<int>(p), words)) {
+            g_reportedOnce[p] = false;  // [spyro port] a pad connected on it again reports its state at once
+            continue;
+        }
         info->now_connect++;
         info->port_status[p] = CELL_PAD_STATUS_CONNECTED;
         info->port_setting[p] = g_setting[p];
@@ -82,7 +85,10 @@ int32_t cellPadGetData(uint32_t port_no, CellPadData* data) {
     if (!g_initialised) return CellError(CELL_PAD_ERROR_UNINITIALIZED);
     if (!data || port_no >= g_maxConnect) return CellError(CELL_PAD_ERROR_INVALID_PARAMETER);
     uint16_t words[24];
-    if (!ReadSource(static_cast<int>(port_no), words)) return CellError(CELL_PAD_ERROR_NO_DEVICE);
+    if (!ReadSource(static_cast<int>(port_no), words)) {
+        g_reportedOnce[port_no] = false;  // [spyro port] (as in cellPadGetInfo2)
+        return CellError(CELL_PAD_ERROR_NO_DEVICE);
+    }
     if (g_filter != nullptr) g_filter(static_cast<int>(port_no), words);  // [spyro port] (pad.h)
 
     const uint32_t setting = g_setting[port_no];
