@@ -13,7 +13,7 @@ version's own save screen and button prompts.
 > if you have a problem with that, **ignore this project.** I will not tolerate outrage about AI usage in
 > **any form** and issues pertaining to this will be swiftly closed.
 
-> **No game files are included.** You need your own copy of the PS3 game (**BLUS30205**, USA).
+> **No game files are included.** You need your own copy of the PS3 game (**BLUS30205**, USA). you also need the 360 iso if you want the official 360 button prompts.
 
 ## Features
 
